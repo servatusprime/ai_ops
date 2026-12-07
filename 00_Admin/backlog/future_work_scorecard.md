@@ -2,7 +2,7 @@
 title: Future Work Scorecard
 version: 0.1.0
 status: active
-updated: '2026-11-10'
+updated: '2026-12-07'
 source_registry: 00_Admin/backlog/future_work_registry.yaml
 generated_by: 00_Admin/scripts/generate_future_work_scorecard.py
 ---
@@ -15,8 +15,8 @@ generated_by: 00_Admin/scripts/generate_future_work_scorecard.py
 <!-- markdownlint-disable MD013 -->
 | ID | Title | Domain | Repo | Priority | Benefit | Effort | Readiness | Deferred Risk | Next Review |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fw_20261015_01 | Add repository-contained outside-write detection to /health | validation | both | high | high | m | partial | high | 2026-11-15 |
-| fw_20261026_01 | Enable governed-repo deterministic closeout admission or an explicit waiver path | workflow | ai_ops | high | high | m | ready | medium | 2026-11-15 |
+| fw_20261015_01 | Add repository-contained outside-write detection to /health | validation | both | high | high | m | partial | high | OVERDUE (2026-11-15) |
+| fw_20261026_01 | Enable governed-repo deterministic closeout admission or an explicit waiver path | workflow | ai_ops | high | high | m | ready | medium | OVERDUE (2026-11-15) |
 | fw_20260716_02 | Document R-6 and narrow VS035 active-state enforcement | validation | both | high | high | m | ready | high | 2026-12-15 |
 | fw_20260726_01 | Runprogram wiring audit as a scoped health gate | validation | both | high | high | m | ready | high | 2026-12-15 |
 | fw_20261106_01 | Enforce factory/local profile output isolation before /profiles customization | tooling | ai_ops | high | high | m | partial | high | 2026-12-15 |
@@ -30,7 +30,8 @@ generated_by: 00_Admin/scripts/generate_future_work_scorecard.py
 | fw_20260831_01 | Define recoverable and disposable 99_Trash retention lanes | operations | both | medium | high | m | partial | medium | 2027-01-15 |
 | fw_20261106_02 | Verify cited closeout receipt before active-artifact removal | validation | ai_ops | medium | high | m | deferred | medium | 2027-01-15 |
 | fw_20261106_03 | Validate material-delegation topology contract semantics | validation | ai_ops | medium | medium | m | deferred | medium | 2027-01-15 |
-| fw_20261018_01 | Parked closeout security gate rework and post-landing cost measurement | validation | ai_ops | low | medium | l | partial | low | 2026-12-01 |
+| fw_20261204_01 | Finish the shared validator engine rollout where a local engine copy still runs in CI | validation | both | medium | medium | s | ready | medium | 2027-01-15 |
+| fw_20261018_01 | Parked closeout security gate rework and post-landing cost measurement | validation | ai_ops | low | medium | l | partial | low | OVERDUE (2026-12-01) |
 | fw_20261023_02 | Bounded read-only cross-repository relocation-reference sweep, Tier 3 | tooling | ai_ops | low | medium | m | partial | low | 2026-12-15 |
 | fw_20260227_03 | Add examples/ directory with sample artifacts | documentation | ai_ops | low | medium | m | deferred | low | 2027-01-15 |
 | fw_20260315_01 | Session-state infrastructure for context routing fast-path evaluation | integration | ai_ops | low | medium | xl | deferred | low | 2027-01-15 |
