@@ -1,10 +1,10 @@
 ---
 title: future_work_registry
-version: 0.6.30
+version: 0.6.31
 status: active
 owner: ai_ops
 created: 2026-01-07
-updated: 2026-11-09
+updated: 2026-12-07
 relocation_note_2026_09_04: >-
   fw_20260904_01 (resolvable dependency manifest for governed execution repos)
   relocated to the named governed repo's own
@@ -1018,7 +1018,12 @@ entries:
       Completion evidence must include one governed-repository fixture without a target policy or
       hook and one fixture with a target policy or hook; pre-pass and receipt-validator tests;
       an exact approval/waiver record; and commit-message behavior that cannot silently bypass the
-      selected disposition.
+      selected disposition. Update 2026-12-04: deterministic admission for a missing target policy
+      is enabled since PR #26, but a candidate row there still has no reviewed or waived lane. A
+      data repository could not retire three one-shot scripts: each deletion matched the
+      file-write tripwire, the receipt came out split_required, and a reviewed receipt needs a
+      target policy. On 2026-12-07 the requestor committed those deletions directly, outside
+      the gate.
 
 
   - id: fw_20261106_01
@@ -1176,3 +1181,63 @@ entries:
       Do not expand VS024 during closeout. Any implementation must retain the
       material-delegation trigger and avoid imposing the expanded body on
       single-agent or otherwise non-material workbooks.
+
+  - id: fw_20261204_01
+    title: Finish the shared validator engine rollout where a local engine copy still runs in CI
+    domain: validation
+    target_repo: both
+    source_workbook: 99_Trash/wb_agent_overhead_thrift_audit_01_2026-11-15/wb_workbook_enforcement_engine_01.md
+    completion_workbook: null
+    proposed_workbook: null
+    scope: >-
+      One governed repo's CI still runs its own copy of validate_repo_rules.py.
+      Move that CI job to the shared engine in ai_ops, then retire the local
+      engine copies and ai_ops/00_Admin/scripts/sync_validator_baseline.py.
+    priority: medium
+    benefit: medium
+    effort: s
+    readiness: ready
+    risk_if_deferred: medium
+    activation_trigger: >-
+      The requestor places the CI edit (a protected path) or schedules it.
+    next_review: 2027-01-15
+    status: planned
+    owner: ai_ops
+    created: 2026-12-04
+    compacted_context:
+      source: >-
+        Task 2.1b of wb_workbook_enforcement_engine_01, the one task of that
+        workbook not finished when it was closed on 2026-12-04.
+      note: >-
+        Self-contained. Preconditions are met: the shared engine is on ai_ops
+        main (9f4bebe) and the repo's validator config for it is committed
+        (2026-11-17). CI edit in that repo's .github/workflows/lint.yml: pin
+        setup-node to the Node build named in its VS015 trusted_ci_node params
+        (24.21.0 on 2026-11-16); pip install pyyaml yamllint ruff; copy
+        ai_ops/.github/tools/markdownlint to
+        $GITHUB_WORKSPACE/.github/tools/markdownlint and run
+        `npm ci --ignore-scripts --omit=dev` there, because the engine resolves
+        its CI markdownlint at the workspace root; replace the validator step
+        with `python ../ai_ops/00_Admin/scripts/validate_repo_rules.py
+        --repo-root . --config 00_Admin/configs/validator/validator_config.yaml`.
+        After one green run, in that repo: move
+        00_Admin/scripts/validate_repo_rules.py,
+        00_Admin/scripts/run_markdownlint.ps1 and
+        00_Admin/runbooks/rb_repo_validator_01.md to 99_Trash with a manifest.
+        Retarget three tests first (test_ai_role_validator_contract.py,
+        run_validate_repo_rules_fixtures.py and
+        test_vs019_runprogram_contract.py, which needs one added repo_root
+        argument), fix the README mentions, and regenerate the resource
+        inventory and structure map. In ai_ops: retire
+        sync_validator_baseline.py and update rb_repo_validator_01.md.
+    notes: >-
+      Filed here rather than in the governed repo's registry because it closes
+      an ai_ops workbook and that registry held another lane's uncommitted rows
+      on 2026-12-04. Acceptance: that repo's CI is green on the shared engine
+      and holds no engine copy. Also carried from that workbook, all low and
+      optional: the VS040 and VS041 glob params are not checked for absolute or
+      parent paths in the config envelope; baseline_exclude still accepts a
+      broad pattern such as *.md; validate_workspace.py --require-hook is a
+      string match, not proof the hook runs. Added 2026-12-07 from a closeout
+      review: the engine ignores an unrecognised rule setting without a message,
+      so a misspelled paths key leaves that rule running on nothing.
