@@ -5,15 +5,18 @@ Proves, in-process against the sibling validator module:
 - the live config parses >0 rules and an empty-rules config exits nonzero (fail-closed);
 - the canonical five status values pass VS003 and any other value fails;
 - fenced ``` # comments are not counted as H1 (count_h1);
-- VS035: completed/active workbooks with unexplained open checklist items fail,
-  planned/stub are exempt, and a fully-checked workbook passes;
+- VS035: completed workbooks stay strict; an active_gate pause passes only with
+  one current report carrying a canonical blocking verdict and all earlier queue work closed;
+- active_gate rejects malformed, ambiguous, terminal, foreign, nonblocking and
+  escaped references; the existing R-6 path remains separately fail-closed;
 - the exact R-6 forward-handoff allowance passes only for its listed open items,
   and every malformed/stale/over-broad allowance fails.
 - VS015 rejects arbitrary configured executables and altered trusted-tool hashes,
   while the pinned markdownlint command passes a legitimate fixture.
 
 Exit 0 = every fixture behaved as expected; nonzero otherwise. No network, no writes
-outside the system temp dir.
+outside the system temp dir. Pass --vs035-only to run the status and handoff fixtures
+without entering the separately pinned VS015 tool-chain checks.
 """
 from __future__ import annotations
 
@@ -72,16 +75,24 @@ def _tmp(text: str) -> str:
 
 
 def wb(status: str, body: str, allowance: str = "") -> str:
-    return f"---\ntitle: T\nid: wb_fix_01\nstatus: {status}\n{allowance}---\n\n# Title\n\n{body}\n"
+    return (
+        "---\ntitle: T\nid: wb_fix_01\nowner: fixture_owner\n"
+        f"status: {status}\n{allowance}---\n\n# Title\n\n{body}\n"
+    )
 
 
-def run_vs035(mod, text: str) -> list[str]:
-    path = _tmp(text)
+def run_vs035(mod, text: str, evidence_files: dict[str, str] | None = None) -> list[str]:
     errs: list[str] = []
-    try:
-        mod.check_status_vs_checklist([path], errs, "VS035")
-    finally:
-        os.remove(path)
+    with tempfile.TemporaryDirectory(prefix="validator-vs035-") as repo_root:
+        path = os.path.join(repo_root, "workbook.md")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        for relative, content in (evidence_files or {}).items():
+            evidence_path = os.path.join(repo_root, *relative.split("/"))
+            os.makedirs(os.path.dirname(evidence_path), exist_ok=True)
+            with open(evidence_path, "w", encoding="utf-8") as handle:
+                handle.write(content)
+        mod.check_status_vs_checklist([path], errs, "VS035", repo_root)
     return errs
 
 
@@ -209,17 +220,9 @@ def run_lexical_reparse_fixture(mod) -> bool | None:
 
 def make_directory_link(link: str, target: str) -> bool:
     """Create a directory link using the platform's native mechanism."""
-    if os.name == "nt":
-        result = subprocess.run(
-            ["cmd.exe", "/c", "mklink", "/J", link, target],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.returncode == 0
     try:
         os.symlink(target, link, target_is_directory=True)
-    except OSError:
+    except (OSError, NotImplementedError):
         return False
     return True
 
@@ -425,12 +428,588 @@ def main() -> int:
     check("VS035 stub + open item -> exempt", not run_vs035(mod, wb("stub", "- [ ] do thing")))
     check("VS035 completed + all checked -> pass", not run_vs035(mod, wb("completed", "- [x] done")))
 
-    # 4. R-6 forward-handoff allowance: exact pass + every failure mode
+    # 4. Active-gate pause: structural blocker only, with prior queue work closed
+    gate_ref = "90_Sandbox/ai_workbooks/review_wave1.md"
+    active_gate = (
+        "active_gate:\n  gate_id: '7.5'\n  evidence_ref: " + gate_ref + "\n"
+    )
+    active_queue = (
+        "## Ordered Execution Queue\n"
+        "- [x] 0.1 Earlier phase is done\n"
+        "- [x] 7.4 Last executable item is done\n"
+        "- [ ] 7.5 Independent review gate\n"
+        "- [ ] 7.6 Later work remains open\n"
+    )
+    active_report = (
+        "---\nstatus: completed\nreviewer: O'Connor Reviewer\n"
+        "provenance: reviewer_authored\nreviewed_gate_id: '7.5'\n"
+        "workbook_ref: workbook.md\n---\n"
+        "Verdict: Needs revision\n\nPhase 7.5 remains open.\n"
+    )
+    def active_errors(
+        *, status="active", queue=active_queue, metadata=active_gate,
+        report=active_report, workbook=None,
+    ):
+        evidence = None if report is None else {gate_ref: report}
+        return run_vs035(mod, workbook or wb(status, queue, metadata), evidence)
+
+    active_cases = [
+        ("valid blocking report with downstream work", False, {}),
+        (
+            "valid owner-approval wait remains a blocking pause",
+            False,
+            {
+                "report": active_report.replace("Needs revision", "Awaiting owner approval").replace(
+                    "Phase 7.5 remains open.",
+                    "The review is nonblocking; requestor approval remains pending.",
+                )
+            },
+        ),
+        (
+            "rejects ordinary nonblocking pass at an active gate",
+            True,
+            {"report": active_report.replace("Needs revision", "Pass")},
+        ),
+        (
+            "metadata binding without a prose gate mention",
+            False,
+            {"report": active_report.replace("Phase 7.5 remains open.", "No gate is named in this report body.")},
+        ),
+        (
+            "allows angle-bracket placeholders in prose",
+            False,
+            {"report": active_report.replace("Phase 7.5 remains open.", "Inputs: <isolated mail_work> and <W1>.")},
+        ),
+        ("requires an active gate", True, {"metadata": ""}),
+        ("requires the blocking report", True, {"report": None}),
+        ("rejects an earlier open task", True, {"queue": active_queue.replace("[x] 0.1", "[ ] 0.1")}),
+        (
+            "does not hide an unchecked prerequisite between inline comment tokens in code",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [x] 7.4 Last executable item is done\n",
+                    "- [x] 7.4 Explain " + chr(96) + "<!--" + chr(96) + "\n"
+                    "- [ ] 7.4.1 Unfinished prerequisite\n"
+                    "- [x] 7.4.2 Explain " + chr(96) + "-->" + chr(96) + "\n",
+                )
+            },
+        ),
+        (
+            "does not synthesize a checkbox by deleting an HTML comment",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [ ] 7.5 Independent review gate",
+                    "- [<!-- comment --> ] 7.5 Independent review gate",
+                )
+            },
+        ),
+        (
+            "closes real HTML comments even when backticks occur inside them",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [x] 7.4 Last executable item is done\n",
+                    "- [x] 7.4 Explain <!-- comment " + chr(96) + " --> detail " + chr(96) + "\n"
+                    "- [ ] 7.4.1 Unfinished prerequisite\n"
+                    "- [x] 7.4.2 Explain " + chr(96) + "-->" + chr(96) + "\n",
+                )
+            },
+        ),
+        (
+            "rejects out-of-order earlier queue IDs",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [x] 7.4 Last executable item is done\n",
+                    "- [x] 7.4 Last executable item is done\n"
+                    "- [x] 7.3 Out-of-order item\n",
+                )
+            },
+        ),
+        (
+            "requires an unambiguous top-level gate row",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [ ] 7.5 Independent review gate\n",
+                    "    - [ ] 7.5 Independent review gate\n",
+                )
+            },
+        ),
+        (
+            "rejects a gate nested two spaces under a parent",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [ ] 7.5 Independent review gate\n",
+                    "  - [ ] 7.5 Independent review gate\n",
+                )
+            },
+        ),
+        (
+            "rejects a gate hidden in an indented fenced example",
+            True,
+            {
+                "queue": active_queue.replace("- [ ] 7.5 Independent review gate\n", "").replace(
+                    "- [x] 7.4 Last executable item is done\n",
+                    "- [x] 7.4 Last executable item is done\n"
+                    "    ```md\n    - [ ] 7.5 Hidden gate\n    ```\n",
+                )
+            },
+        ),
+        (
+            "rejects queue items inside raw preformatted HTML",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [ ] 7.5 Independent review gate\n",
+                    "<pre>\n- [ ] 7.5 Independent review gate\n</pre>\n",
+                )
+            },
+        ),
+        (
+            "does not count a gate after an H1 appendix",
+            True,
+            {
+                "queue": active_queue.replace("- [ ] 7.5 Independent review gate\n", "")
+                + "# Appendix\n- [ ] 7.5 Independent review gate\n"
+            },
+        ),
+        (
+            "does not count a gate after a bare H2",
+            True,
+            {
+                "queue": active_queue.replace("- [ ] 7.5 Independent review gate\n", "")
+                + "##\n- [ ] 7.5 Independent review gate\n"
+            },
+        ),
+        (
+            "rejects an earlier unchecked nested task",
+            True,
+            {
+                "queue": active_queue.replace(
+                    "- [x] 7.4 Last executable item is done\n",
+                    "- [x] 7.4 Last executable item is done\n"
+                    "    - [ ] 7.4.1 Nested unfinished task\n",
+                )
+            },
+        ),
+        (
+            "rejects an already checked gate", True,
+            {"queue": active_queue.replace("[ ] 7.5", "[x] 7.5")},
+        ),
+        (
+            "requires a quoted gate ID", True,
+            {"metadata": active_gate.replace("gate_id: '7.5'", "gate_id: 7.5")},
+        ),
+        (
+            "accepts an empty active_gate header with inline comment", False,
+            {"metadata": active_gate.replace("active_gate:\n", "active_gate: # comment\n")},
+        ),
+        ("rejects duplicate gate IDs", True, {"queue": active_queue + "- [ ] 7.5 Duplicate\n"}),
+        ("rejects an escaped evidence path", True, {"metadata": active_gate.replace(gate_ref, "../review.md")}),
+        (
+            "rejects an absolute evidence path", True,
+            {"metadata": active_gate.replace(gate_ref, "C:/outside/review.md")},
+        ),
+        ("requires the exact workbook identity", True, {"report": active_report.replace("workbook.md", "other.md")}),
+        ("requires a blocking verdict", True, {"report": active_report.replace("Needs revision", "Acceptable")}),
+        ("requires exactly one verdict", True, {"report": active_report + "\nVerdict: Needs revision\n"}),
+        (
+            "binds the exact gate in report metadata", True,
+            {"report": active_report.replace("reviewed_gate_id: '7.5'", "reviewed_gate_id: '7.4'")},
+        ),
+        (
+            "rejects duplicate report gate markers", True,
+            {"report": active_report.replace(
+                "reviewed_gate_id: '7.5'", "reviewed_gate_id: '7.5'\nreviewed_gate_id: '7.5'"
+            )},
+        ),
+        (
+            "rejects explicit report keys", True,
+            {"report": active_report.replace("status: completed", "status: completed\n? status\n: active")},
+        ),
+        (
+            "rejects escaped report keys", True,
+            {"report": active_report.replace(
+                "status: completed", "status: completed\n\"statu\\u0073\": active"
+            )},
+        ),
+        (
+            "ignores historical gate mentions", True,
+            {"report": active_report.replace("reviewed_gate_id: '7.5'", "reviewed_gate_id: '7.5.1'")},
+        ),
+        (
+            "ignores a gate shown only in a tilde fence", True,
+            {"queue": active_queue.replace(
+                "- [ ] 7.5 Independent review gate\n", "~~~\n- [ ] 7.5 Independent review gate\n~~~\n"
+            )},
+        ),
+        (
+            "ignores a verdict shown only in a tilde fence", True,
+            {"report": active_report.replace(
+                "Verdict: Needs revision\n", "~~~\nVerdict: Needs revision\n~~~\n"
+            )},
+        ),
+        ("rejects a contradictory bold verdict", True, {"report": active_report + "\n**Verdict:** Pass\n"}),
+        (
+            "rejects a conflicting verdict followed by explanatory text",
+            True,
+            {"report": active_report + "\nVerdict: Pass\nThe review has finished.\n"},
+        ),
+        (
+            "does not accept a blockquoted verdict", True,
+            {"report": active_report.replace("Verdict: Needs revision", "> Verdict: Needs revision")},
+        ),
+        (
+            "does not accept an HTML-commented verdict", True,
+            {"report": active_report.replace("Verdict: Needs revision", "<!--\nVerdict: Needs revision\n-->")},
+        ),
+        (
+            "does not accept an indented-code verdict", True,
+            {"report": active_report.replace("Verdict: Needs revision", "    Verdict: Needs revision")},
+        ),
+        (
+            "does not accept an invalid fence closer", True,
+            {"report": active_report.replace("Verdict: Needs revision", "~~~\nVerdict: Needs revision\n~~~ info")},
+        ),
+        (
+            "does not accept a verdict inside preformatted HTML",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n",
+                    "<pre>\nVerdict: Needs revision\n</pre>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a verdict inside details HTML",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n",
+                    "<details><summary>Review</summary>\n"
+                    "Verdict: Needs revision\n</details>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a verdict inside a closed dialog",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n\n",
+                    "<dialog>\nVerdict: Needs revision\n\n</dialog>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a verdict under a hidden attribute",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n\n",
+                    "<address hidden>\nVerdict: Needs revision\n\n</address>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a verdict under an explicitly valued hidden attribute",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n\n",
+                    "<address hidden=hidden>\nVerdict: Needs revision\n\n</address>\n",
+                )
+            },
+        ),
+        (
+            "does not pair code spans across separate queue paragraphs",
+            True,
+            {
+                "queue": chr(96) + "opening paragraph\n\n<dialog>\n\n"
+                + active_queue
+                + "</dialog>\n\nclosing paragraph" + chr(96)
+            },
+        ),
+        (
+            "does not pair code spans across block headings",
+            True,
+            {
+                "queue": chr(96) + "opening paragraph\n## Intervening heading\n<dialog>\n"
+                + active_queue + "</dialog>\n# Closing heading\nclosing paragraph" + chr(96)
+            },
+        ),
+        (
+            "does not pair code spans across removed fenced examples",
+            True,
+            {
+                "queue": chr(96) + "opening paragraph\n" + chr(96) * 3 + "\nexample\n"
+                + chr(96) * 3 + "\n<dialog>\n" + active_queue
+                + "</dialog>\nclosing paragraph" + chr(96)
+            },
+        ),
+        (
+            "does not accept a multiline raw HTML opener",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n",
+                    "<details\nopen\n>\nVerdict: Needs revision\n</details>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a CDATA-wrapped verdict",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n",
+                    "<![CDATA[\nVerdict: Needs revision\n]]>\n",
+                )
+            },
+        ),
+        (
+            "does not accept a processing-instruction verdict",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n",
+                    "<?xml-stylesheet\n?>\nVerdict: Needs revision\n",
+                )
+            },
+        ),
+        (
+            "does not accept a verdict in a list continuation",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision", "  Verdict: Needs revision"
+                )
+            },
+        ),
+        (
+            "does not accept a lazy blockquote continuation as verdict",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision", "> quoted review\nVerdict: Needs revision"
+                )
+            },
+        ),
+        (
+            "requires a blank line after the verdict paragraph",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision\n\nPhase", "Verdict: Needs revision\nPhase"
+                )
+            },
+        ),
+        (
+            "does not count a verdict in inline code",
+            True,
+            {
+                "report": active_report.replace(
+                    "Verdict: Needs revision", "`Verdict: Needs revision`"
+                )
+            },
+        ),
+        (
+            "rejects raw-tag examples in a multiline code span",
+            True,
+            {
+                "report": active_report.replace(
+                    "Phase 7.5 remains open.",
+                    "Example uses ``\n<pre>\n`` code span text.",
+                )
+            },
+        ),
+        (
+            "rejects a prefix opener delimiter",
+            True,
+            {
+                "workbook": wb("active", active_queue, active_gate).replace(
+                    "---\ntitle:", "---oops\ntitle:", 1
+                )
+            },
+        ),
+        (
+            "rejects a prefix closer delimiter",
+            True,
+            {
+                "workbook": wb("active", active_queue, active_gate).replace(
+                    "\n---\n\n# Title", "\n---oops\n\n# Title", 1
+                )
+            },
+        ),
+        (
+            "rejects a prefix opener in report frontmatter",
+            True,
+            {"report": active_report.replace("---\n", "---oops\n", 1)},
+        ),
+        (
+            "rejects a prefix closer in report frontmatter",
+            True,
+            {"report": active_report.replace("\n---\n", "\n---oops\n", 1)},
+        ),
+        (
+            "rejects a prefix delimiter inside report frontmatter",
+            True,
+            {"report": active_report.replace(
+                "provenance: reviewer_authored", "---oops\nprovenance: reviewer_authored", 1
+            )},
+        ),
+        (
+            "rejects same owner with repeated internal reviewer spaces",
+            True,
+            {
+                "report": active_report.replace(
+                    "reviewer: O'Connor Reviewer", 'reviewer: "Alex  Review"'
+                ),
+                "workbook": wb("active", active_queue, active_gate).replace(
+                    "owner: fixture_owner", "owner: Alex Review"
+                ),
+            },
+        ),
+        (
+            "normalizes reviewer and owner whitespace before comparison",
+            True,
+            {
+                "report": active_report.replace(
+                    "reviewer: O'Connor Reviewer", 'reviewer: " Alex Review "'
+                ),
+                "workbook": wb("active", active_queue, active_gate).replace(
+                    "owner: fixture_owner", "owner: Alex Review"
+                ),
+            },
+        ),
+        (
+            "requires reviewer-authored provenance", True,
+            {"report": active_report.replace("provenance: reviewer_authored\n", "")},
+        ),
+        ("rejects duplicate active_gate fields", True, {"metadata": active_gate + active_gate}),
+        (
+            "rejects duplicate status fields", True,
+            {"workbook": wb("active", active_queue, active_gate).replace(
+                "status: active", "status: active\nstatus: completed"
+            )},
+        ),
+        (
+            "rejects duplicate workbook IDs", True,
+            {"workbook": wb("active", active_queue, active_gate).replace(
+                "id: wb_fix_01", "id: wb_fix_01\nid: wb_other"
+            )},
+        ),
+        (
+            "rejects active_gate mixed with R-6", True,
+            {"metadata": active_gate + "checklist_allowance:\n  kind: forward_handoff\n"},
+        ),
+        ("rejects terminal workbook status", True, {"status": "completed"}),
+        ("rejects completed execution state", True, {"metadata": active_gate + "execution_status: completed\n"}),
+        ("rejects archived execution state", True, {"metadata": active_gate + "execution_status: archived\n"}),
+        ("strips state inline comments", True, {"metadata": active_gate + "execution_status: completed # done\n"}),
+        ("rejects unknown execution states", True, {"metadata": active_gate + "execution_status: maybe\n"}),
+        (
+            "allows a paused execution state", False,
+            {"metadata": active_gate + "execution_status: paused # review in progress\n"},
+        ),
+        (
+            "allows unquoted null receipt states", False,
+            {"metadata": active_gate + "completion_state: null\nreceipt_status: ~\n"},
+        ),
+        ("rejects quoted null receipt states", True, {"metadata": active_gate + "completion_state: 'null'\n"}),
+        ("rejects empty completion state", True, {"metadata": active_gate + 'completion_state: ""\n'}),
+        ("rejects ready-for-receipt state", True, {"metadata": active_gate + "completion_state: ready_for_receipt\n"}),
+        ("rejects unknown receipt state", True, {"metadata": active_gate + "receipt_status: success\n"}),
+        (
+            "rejects quoted duplicate status keys", True,
+            {"workbook": wb("active", active_queue, active_gate).replace(
+                "status: active", "status: active\n\"status\": completed"
+            )},
+        ),
+        ("recognizes asterisk task markers", True, {"queue": active_queue.replace("- [x] 7.4", "* [ ] 7.4")}),
+        ("recognizes plus task markers", True, {"queue": active_queue.replace("- [x] 7.4", "+ [ ] 7.4")}),
+        ("recognizes numbered task markers", True, {"queue": active_queue.replace("- [x] 7.4", "1. [ ] 7.4")}),
+        (
+            "rejects partial numeric IDs", True,
+            {"queue": active_queue.replace("- [x] 7.4", "- [ ] 7.5.8x unnumbered open task")},
+        ),
+        (
+            "does not match a longer dotted token", True,
+            {"queue": active_queue.replace("- [ ] 7.5 Independent review gate", "- [ ] 7.5.8x Longer ID")},
+        ),
+        (
+            "rejects placeholder reviewer identities", True,
+            {"report": active_report.replace("O'Connor Reviewer", "pending")},
+        ),
+        (
+            "rejects agent-name placeholders", True,
+            {"report": active_report.replace("O'Connor Reviewer", "<agent_name>")},
+        ),
+        (
+            "rejects boolean reviewer values", True,
+            {"report": active_report.replace("O'Connor Reviewer", "false")},
+        ),
+        (
+            "rejects true reviewer values", True,
+            {"report": active_report.replace("O'Connor Reviewer", "true")},
+        ),
+        (
+            "rejects numeric reviewer values", True,
+            {"report": active_report.replace("O'Connor Reviewer", "1")},
+        ),
+        (
+            "rejects merge-supplied completion claims", True,
+            {"metadata": "<<: {execution_status: completed}\n" + active_gate},
+        ),
+        (
+            "rejects merge-supplied checklist allowances", True,
+            {"metadata": "<<: {checklist_allowance: {kind: forward_handoff}}\n" + active_gate},
+        ),
+        (
+            "rejects explicit terminal-state keys", True,
+            {"metadata": "? execution_status\n: completed\n" + active_gate},
+        ),
+        (
+            "rejects escaped duplicate status keys", True,
+            {"workbook": wb("active", active_queue, active_gate).replace(
+                "status: active", "status: active\n\"statu\\u0073\": completed"
+            )},
+        ),
+    ]
+    for name, expect_failure, case in active_cases:
+        check(f"VS035 {name}", bool(active_errors(**case)) == expect_failure)
+
+    # 5. R-6 forward-handoff allowance: exact pass + every failure mode
     good = (
         "checklist_allowance:\n  kind: forward_handoff\n  target_artifact: wb_fix_01\n"
         "  open_items:\n    - do thing\n  rationale: ownership moves to M5\n"
     )
     check("R-6 exact allowance -> pass", not run_vs035(mod, wb("completed", "- [ ] do thing", good)))
+    malformed_prefix_allowance = (
+        "---\ntitle: T\nid: wb_fix_01\nowner: fixture_owner\nstatus: completed\n"
+        "---oops\n" + good + "---\n\n# Title\n- [ ] do thing\n"
+    )
+    check(
+        "R-6 legacy delimiter handling remains fail-closed",
+        bool(run_vs035(mod, malformed_prefix_allowance)),
+    )
+    active_handoff = (
+        "checklist_allowance:\n  kind: forward_handoff\n  target_artifact: wb_fix_01\n"
+        "  open_items:\n    - C.5 Run the receipt\n  rationale: C.4 hands off the receipt work\n"
+        "execution_status: completed\ncompletion_state: ready_for_receipt\n"
+    )
+    check(
+        "VS035 active C.4 forward_handoff path -> pass",
+        not run_vs035(
+            mod,
+            wb("active", "- [x] C.4 Prepare the receipt handoff\n- [ ] C.5 Run the receipt", active_handoff),
+        ),
+    )
     bad_kind = (
         "checklist_allowance:\n  kind: sideways\n  target_artifact: wb_fix_01\n"
         "  open_items:\n    - do thing\n  rationale: x\n"
@@ -469,7 +1048,14 @@ def main() -> int:
         bool(run_vs035(mod, wb("completed", "- [ ] do thing\n- [ ] other thing", over_broad))),
     )
 
-    # 5. VS015 command identity and offline package integrity
+    if "--vs035-only" in sys.argv[1:]:
+        if failures:
+            print(f"\nVS035/R-6 FIXTURE FAILURES: {len(failures)} -> {failures}")
+            return 1
+        print("\nALL VS035/R-6 FIXTURES BEHAVED AS EXPECTED")
+        return 0
+
+    # 6. VS015 command identity and offline package integrity
     live_config = mod.parse_config(CONFIG)
     markdownlint_params = next(
         rule["params"] for rule in live_config["rules"] if rule.get("id") == "VS015"

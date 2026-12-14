@@ -1444,3 +1444,44 @@ future_work_completion:
   review_refs:
   - 99_Trash/wb_work_workflow_simplification_01_2026-11-03/review_completion_wb4_publication_2026-11-10.md
 ```
+
+### WB02 Phase 3.2 publication authorization — 2026-12-13
+
+- Requestor instruction: “Yes go ahead and publish the changes to the applicable repos.”
+- Scope: the accepted shared `ai_ops` validator engine for the downstream governed consumer, plus the bounded consumer CI and validator-test migration in WB02 Phase 3.2. Work is sequenced into an initial CI pass with local copies retained, followed by local-copy retirement and a final CI pass.
+- Exclusions: WB02 overall result acceptance, all unrelated dirty paths, and publication of any other workbook or future-work item.
+- Branches at this authorization: existing `main` checkouts only; no worktrees
+  or new branches. This restriction was later superseded for the ai_ops Stage 1
+  PR route by the requestor's exception below.
+- Publication: exact include sets, projected trees, security receipts, and packet-bound commit/push gates remain required for each repository and stage. No commit or push has occurred.
+
+### WB02 Phase 3.2 Stage 1 PR-route exception — 2026-12-13
+
+- Requestor decision: “sure. We can do that so we can wrap up the active
+  workbundle and close it out.” This authorizes one short-lived publication
+  branch in the existing ai_ops checkout, with no worktree, for the exact Stage
+  1 include set.
+- GitHub evidence: the active `main-governance` ruleset targets `main`, has no
+  bypass actors, requires a pull request and an up-to-date `lint` check, and
+  requires zero review approvals. Dependabot PR #39 merged as
+  `25603cb4c08e641cb31c32efb91b30d1a1afaa35`, changing only
+  `.github/workflows/lint.yml`.
+- Local state: `main` was fast-forwarded to that merge commit and the approved
+  branch `codex/wb02-phase3-2-stage1` was created from it. Existing dirty paths
+  were preserved; no paths are staged. The prior Stage 1 receipt and packet
+  were bound to `32c63d9` and must be regenerated for the new base and branch.
+  Per the closeout fallback, present any changed receipt, scope, projected-tree,
+  packet, or security hashes and obtain a fresh approval before staging. No
+  commit or push has occurred.
+
+### WB02 Phase 3.2 Stage 1 validation checkpoint — 2026-12-13
+
+- Projected-tree validation: `python 00_Admin/scripts/run_release_quality_gate.py` passed all configured checks against `HEAD` plus the exact three-file include set. The isolated projection used `main` metadata anchored to the current ai_ops `HEAD`; the full gate also ran with `TMPDIR`, `TMP`, and `TEMP` set to a path containing `&`.
+- Reviewer finding: Windows `cmd.exe /c mklink` in the included fixture helper could interpret metacharacters in a temporary path. The helper now uses `os.symlink` directly and retains its unavailable-link behavior; reviewer delta review is pending.
+- Fixture limitation: This Windows host denied directory-link creation, so seven link/reparse-specific cases skipped under the harness's local-host behavior. The helper returned its unavailable-link result and no shell was invoked. The checked-in ai_ops CI runs the full release-quality gate on Ubuntu 24.04; successful Windows `os.symlink` creation was not verified here.
+- Closeout prepass: two static tripwire candidates remain on the validator variable `install_root_token` and test-only cleanup/synthetic-write fixture text. Reviewer context review is pending owner-bound candidate dispositions.
+- Publication route at this checkpoint: ai_ops Git policy marks `main`
+  protected. The GitHub integration denied the branch-protection read with HTTP
+  403, and no feature branch had yet been authorized. The later signed-in
+  GitHub check and route exception are recorded above. No commit or push has
+  occurred.

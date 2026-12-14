@@ -1100,22 +1100,548 @@ def _parse_checklist_allowance(fm_text: str) -> Dict[str, Any] | None:
     return result
 
 
-def check_status_vs_checklist(files: List[str], errors: List[str], rule_id: str) -> None:
-    """VS035: status completed/active must not carry unexplained open checklist/queue
-    items. A fail-closed forward-handoff allowance (R-6) exempts only exact listed items."""
+def _front_matter_block(text: str) -> Optional[str]:
+    """Return raw front matter without changing the legacy flat parser."""
+    if not text.startswith("---"):
+        return None
+    end_idx = text.find("\n---", 3)
+    return None if end_idx == -1 else text[3:end_idx]
+
+
+def _exact_front_matter_parts(text: str) -> Optional[Tuple[str, str]]:
+    """Split exact YAML front-matter delimiter lines for active-gate documents."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return None
+    for index in range(1, len(lines)):
+        line = lines[index].rstrip("\r\n")
+        if line == "---":
+            return "".join(lines[1:index]), "".join(lines[index + 1:])
+        if line.lstrip().startswith("---"):
+            return None
+    return None
+
+
+def _field_declared(fields: List[Tuple[int, int, str, str]], key: str) -> bool:
+    return any(name == key for _, _, name, _ in fields)
+
+
+def _flat_front_matter_fields(block: str) -> List[Tuple[int, int, str, str]]:
+    """Return simple front-matter key/value lines with their line and indent."""
+    pattern = re.compile(r"^([ \t]*)(?:\"([^\"]*)\"|'([^']*)'|([A-Za-z0-9_]+))\s*:\s*(.*?)\s*$")
+    fields = []
+    for index, line in enumerate(block.splitlines()):
+        match = pattern.match(line)
+        if match:
+            name = match.group(2) or match.group(3) or match.group(4)
+            fields.append((index, len(match.group(1)), name, match.group(5)))
+    return fields
+
+
+def _unsupported_yaml_key_syntax(block: str) -> bool:
+    """Reject YAML features that the deliberately flat metadata reader cannot resolve."""
+    return bool(
+        re.search(r"^\s*<<\s*:", block, re.MULTILINE)
+        or re.search(r"^\s*\?\s+", block, re.MULTILINE)
+        or re.search(r'^\s*"[^"\n]*\\[^"\n]*"\s*:', block, re.MULTILINE)
+        or re.search(r"^\s*[&*!]\S*\s+[^\n]*:", block, re.MULTILINE)
+    )
+
+
+def _scalar_content(raw: str) -> Tuple[str, bool, Optional[str]]:
+    """Read one flat YAML scalar and strip only a real inline comment."""
+    value, quote, escaped = raw.strip(), None, False
+    if value.startswith("#"):
+        value = ""
+    else:
+        for index, char in enumerate(value):
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif quote and char == quote:
+                quote = None
+            elif not quote and index == 0 and char in {"'", '"'}:
+                quote = char
+            elif not quote and char == "#" and index and value[index - 1].isspace():
+                value = value[:index].rstrip()
+                break
+    if quote:
+        return "", False, "has an unterminated quoted scalar"
+    quoted = value[:1] in {"'", '"'}
+    if quoted:
+        if len(value) < 2 or value[-1] != value[0]:
+            return "", False, "has a malformed quoted scalar"
+        value = value[1:-1]
+    elif value[:1] in {"|", ">", "[", "{", "&", "*", "!"}:
+        return "", False, "uses unsupported non-flat YAML syntax"
+    return value, quoted, None
+
+
+def _unique_top_level_scalar(
+    fields: List[Tuple[int, int, str, str]], key: str
+) -> Tuple[Optional[str], bool, Optional[str]]:
+    """Read one unambiguous flat scalar; quoted duplicate keys count as duplicates."""
+    named = [field for field in fields if field[2] == key]
+    values = [field for field in named if field[1] == 0]
+    if len(values) != 1 or len(values) != len(named):
+        return None, False, f"requires exactly one top-level '{key}' field"
+    value, quoted, error = _scalar_content(values[0][3])
+    return (None, False, f"'{key}' {error}") if error else (value, quoted, None)
+
+
+def _parse_active_gate_block(
+    block: str, parsed: List[Tuple[int, int, str, str]]
+) -> Tuple[Optional[Dict[str, str]], List[str]]:
+    """Read the two scalar fields in one active_gate block without parsing full YAML."""
+    lines = block.splitlines()
+    gate_fields = [field for field in parsed if field[2] == "active_gate"]
+    top = [field for field in gate_fields if field[1] == 0]
+    if len(top) != 1 or len(top) != len(gate_fields):
+        return None, ["requires one top-level active_gate block"]
+    start, _, _, raw_header = top[0]
+    header_value, _, header_error = _scalar_content(raw_header)
+    errors = ["active_gate must be a two-field block"] if header_error or header_value else []
+    fields: Dict[str, str] = {}
+    allowed = {"gate_id", "evidence_ref"}
+    by_line = {field[0]: field[1:] for field in parsed}
+    for index, line in enumerate(lines[start + 1:], start + 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            break
+        field = by_line.get(index)
+        if not field or field[0] != 2 or line.startswith("\t"):
+            errors.append("active_gate fields must be simple scalars indented two spaces")
+            continue
+        _, name, raw_value = field
+        if name not in allowed:
+            errors.append(f"unsupported active_gate field '{name}'")
+            continue
+        if name in fields:
+            errors.append(f"duplicate active_gate field '{name}'")
+            continue
+        value, quoted, error = _scalar_content(raw_value)
+        if error or not value or value.casefold() in {"null", "~"}:
+            errors.append(f"active_gate field '{name}' is empty or malformed")
+        elif name == "gate_id" and not quoted:
+            errors.append("active_gate gate_id must be a quoted string")
+        else:
+            fields[name] = value
+    for name in sorted(allowed - fields.keys()):
+        errors.append(f"missing active_gate field '{name}'")
+    return (None, errors) if errors else (fields, [])
+
+
+def _is_named_identity(value: Optional[str]) -> bool:
+    """Reject blank, placeholder, boolean and numeric metadata where an actor name is required."""
+    if not value:
+        return False
+    text = value.strip()
+    lowered = text.casefold()
+    placeholders = {"pending", "tbd", "todo", "unknown", "unassigned", "reviewer", "independent reviewer",
+                    "n/a", "na", "none", "null", "true", "false", "yes", "no", "on", "off", "~",
+                    ".inf", "-.inf", "+.inf", ".nan", "placeholder", "your name", "tba", "name here", "agent_name"}
+    return (
+        lowered not in placeholders
+        and not re.fullmatch(r"[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)", text)
+        and "<" not in text and ">" not in text
+        and not re.search(
+            r"\b(?:pending|tbd|todo|unassigned|placeholder|name here|agent_name|"
+            r"reviewer\s*\d+)\b",
+            text,
+            re.IGNORECASE,
+        )
+        and any(character.isalpha() for character in text)
+    )
+
+
+def _normalized_identity(value: Optional[str]) -> str:
+    return " ".join((value or "").split()).casefold()
+
+
+def _contains_unsupported_raw_markup(lines: List[str]) -> bool:
+    """Reject raw block/visibility markup while ignoring Markdown code spans."""
+    pattern = re.compile(
+        r"</?(?:a|article|aside|blockquote|body|br|button|caption|center|code|dd|del|details|"
+        r"dialog|div|dl|dt|em|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|iframe|li|"
+        r"main|menu|nav|noembed|noframes|noscript|ol|option|p|pre|script|section|select|small|"
+        r"span|strong|style|summary|svg|table|tbody|td|template|textarea|tfoot|th|thead|tr|ul|"
+        r"xmp|plaintext|math)\b(?=[\s/>]|$)|"
+        r"<!\[CDATA\[|<\?|<![A-Za-z]|"
+        r"<[A-Za-z][A-Za-z0-9-]*[^>]*\shidden(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s/>]+))?(?=[\s/>]|$)|"
+        r"<[A-Za-z][A-Za-z0-9-]*[^>]*\baria-hidden\s*=\s*['\"]?true\b|"
+        r"<[A-Za-z][A-Za-z0-9-]*[^>]*\bstyle\s*=\s*['\"][^'\"]*display\s*:\s*none",
+        re.IGNORECASE,
+    )
+    return bool(pattern.search(_mask_inline_code_spans("\n".join(lines))))
+
+
+def _mask_inline_code_spans(text: str) -> str:
+    """Mask same-line Markdown code spans without crossing Markdown block boundaries."""
+    def mask_line(line: str) -> str:
+        masked = list(line)
+        index = 0
+        while index < len(line):
+            if line[index] != chr(96):
+                index += 1
+                continue
+            end = index + 1
+            while end < len(line) and line[end] == chr(96):
+                end += 1
+            delimiter = line[index:end]
+            search = end
+            closing = None
+            while True:
+                found = line.find(delimiter, search)
+                if found < 0:
+                    break
+                after = found + len(delimiter)
+                if (found == 0 or line[found - 1] != chr(96)) and (
+                    after == len(line) or line[after] != chr(96)
+                ):
+                    closing = after
+                    break
+                search = found + 1
+            if closing is None:
+                index = end
+                continue
+            for position in range(index, closing):
+                masked[position] = " "
+            index = closing
+        return "".join(masked)
+
+    return "".join(mask_line(line) for line in text.splitlines(keepends=True))
+
+def _markdown_lines_outside_fences(
+    body: str, *, skip_indented_code: bool = True, include_blank_lines: bool = False
+):
+    """Yield visible lines outside fences/comments, optionally preserving block boundaries."""
+    fence = None
+    in_comment = False
+    for line in body.splitlines():
+        if fence:
+            closer = rf"^ {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*$"
+            if re.fullmatch(closer, line):
+                fence = None
+                if include_blank_lines:
+                    yield ""
+            continue
+        while True:
+            if in_comment:
+                end = line.find("-->")
+                if end < 0:
+                    line = ""
+                    break
+                consumed = end + 3
+                line = " " * consumed + line[consumed:]
+                in_comment = False
+            comment_scan_line = _mask_inline_code_spans(line)
+            start = comment_scan_line.find("<!--")
+            if start < 0:
+                break
+            end = line.find("-->", start + 4)
+            if end < 0:
+                line = line[:start] + " " * (len(line) - start)
+                in_comment = True
+                break
+            after = end + 3
+            line = line[:start] + " " * (after - start) + line[after:]
+        if not line.strip():
+            if include_blank_lines:
+                yield ""
+            continue
+        marker = re.match(
+            r"^ {0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})(.*)$", line
+        )
+        if marker:
+            if marker.group(1)[0] != chr(96) or chr(96) not in marker.group(2):
+                fence = marker.group(1)
+                if include_blank_lines:
+                    yield ""
+                continue
+        if skip_indented_code and (line.startswith("\t") or line.startswith("    ")):
+            continue
+        yield line
+
+def _ordered_queue_checkboxes(body: str) -> Tuple[List[Dict[str, Any]], int, bool, bool]:
+    """Return queue tasks, section count, indented-fence and raw-markup flags."""
+    rows: List[Dict[str, Any]] = []
+    queue_count = 0
+    in_queue = False
+    indented_fence = False
+    visible_lines = list(_markdown_lines_outside_fences(body, skip_indented_code=False, include_blank_lines=True))
+    raw_markup = _contains_unsupported_raw_markup(visible_lines)
+    # Indented Markdown task lists are valid queue rows. Preserve them here so an
+    # unfinished nested task cannot disappear as an indented-code block.
+    for line in visible_lines:
+        if re.fullmatch(r" {0,3}## Ordered Execution Queue[ \t]*", line):
+            queue_count += 1
+            in_queue = True
+            continue
+        if in_queue and re.match(r"^ {0,3}#{1,2}(?:\s|$)", line):
+            in_queue = False
+        if not in_queue:
+            continue
+        if (line.startswith("\t") or line.startswith("    ")) and re.match(
+            r"^(?:`{3,}|~{3,})", line.lstrip(" \t")
+        ):
+            indented_fence = True
+        checkbox = re.match(r"^([ \t]*)(?:[-+*]|\d+[.)])\s+\[([ xX])\](?:\s+(.*?))?\s*$", line)
+        if not checkbox:
+            continue
+        indent = checkbox.group(1)
+        item = checkbox.group(3) or ""
+        item_id = re.match(r"^(\d+(?:\.\d+)+)(?=\s|$|[:)])", item)
+        if not item_id:
+            item_id = re.match(r"^(\d+(?:\.\d+)+)\.(?=\s|$)", item)
+        rows.append({
+            "checked": checkbox.group(2).casefold() == "x",
+            "id": item_id.group(1) if item_id else None,
+            "top_level": indent == "",
+        })
+    return rows, queue_count, indented_fence, raw_markup
+
+
+def _check_active_gate_queue(
+    body: str, gate_id: str, errors: List[str], rule_id: str, path: str
+) -> None:
+    if not re.fullmatch(r"\d+(?:\.\d+)+", gate_id):
+        errors.append(f"{rule_id}: {path}: active_gate gate_id must be a dotted numeric queue ID")
+        return
+    rows, queue_count, indented_fence, raw_markup = _ordered_queue_checkboxes(body)
+    if queue_count != 1:
+        errors.append(f"{rule_id}: {path}: requires one Ordered Execution Queue section")
+        return
+    if indented_fence:
+        errors.append(f"{rule_id}: {path}: active-gate queue cannot contain ambiguous indented code fences")
+    if raw_markup:
+        errors.append(f"{rule_id}: {path}: active-gate workbook body cannot use raw HTML/XML markup")
+    seen, duplicates = set(), set()
+    for row in rows:
+        if row["id"] is not None:
+            if row["id"] in seen:
+                duplicates.add(row["id"])
+            else:
+                seen.add(row["id"])
+    if duplicates:
+        errors.append(f"{rule_id}: {path}: duplicate ordered-queue IDs {duplicates}")
+    matches = [idx for idx, row in enumerate(rows) if row["id"] == gate_id]
+    if len(matches) != 1:
+        errors.append(f"{rule_id}: {path}: active_gate must identify exactly one queue item '{gate_id}'")
+        return
+    gate_index = matches[0]
+    if not rows[gate_index]["top_level"]:
+        errors.append(f"{rule_id}: {path}: active_gate must identify an unambiguous top-level queue task")
+    if rows[gate_index]["checked"]:
+        errors.append(f"{rule_id}: {path}: active_gate queue item '{gate_id}' is already checked")
+    gate_tuple = tuple(int(part) for part in gate_id.split("."))
+    previous_tuple: Optional[Tuple[int, ...]] = None
+    for row in rows[:gate_index]:
+        if row["id"] is None:
+            errors.append(f"{rule_id}: {path}: earlier queue item lacks a stable dotted numeric ID")
+        else:
+            item_tuple = tuple(int(part) for part in row["id"].split("."))
+            if item_tuple >= gate_tuple:
+                errors.append(f"{rule_id}: {path}: ordered queue IDs are not increasing before '{gate_id}'")
+            if previous_tuple is not None and item_tuple <= previous_tuple:
+                errors.append(f"{rule_id}: {path}: queue item IDs are not strictly increasing before '{gate_id}'")
+            previous_tuple = item_tuple
+        if not row["checked"]:
+            errors.append(f"{rule_id}: {path}: earlier executable queue item remains open before '{gate_id}'")
+    for row in rows[gate_index + 1:]:
+        if row["id"] is not None and tuple(int(part) for part in row["id"].split(".")) <= gate_tuple:
+            errors.append(f"{rule_id}: {path}: queue item after '{gate_id}' has a non-later ID")
+
+
+def _check_active_gate_evidence(
+    workbook_path: str,
+    repo_root: Optional[str],
+    evidence_ref: str,
+    gate_id: str,
+    workbook_owner: str,
+    errors: List[str],
+    rule_id: str,
+) -> None:
+    if not repo_root:
+        errors.append(f"{rule_id}: {workbook_path}: active_gate requires the configured repo root")
+        return
+    if (
+        evidence_ref.startswith(("/", "\\"))
+        or re.match(r"^[A-Za-z]:", evidence_ref)
+        or "\\" in evidence_ref
+        or ":" in evidence_ref
+    ):
+        errors.append(f"{rule_id}: {workbook_path}: evidence_ref must be repo-relative with forward slashes")
+        return
+    parts = evidence_ref.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        errors.append(f"{rule_id}: {workbook_path}: evidence_ref contains an unsafe path segment")
+        return
+    if not evidence_ref.startswith("90_Sandbox/ai_workbooks/") or not evidence_ref.lower().endswith(".md"):
+        errors.append(f"{rule_id}: {workbook_path}: evidence_ref must target a sandbox workbook Markdown report")
+        return
+    try:
+        evidence_candidate = os.path.join(repo_root, *parts)
+        evidence_path = _validate_repo_path(evidence_candidate, repo_root, label="active_gate evidence")
+        if not os.path.isfile(evidence_path):
+            raise ValueError("is missing or not a regular file")
+        report_text = read_text(evidence_path)
+    except (OSError, UnicodeError, ValueError) as exc:
+        errors.append(f"{rule_id}: {workbook_path}: invalid active_gate evidence_ref: {exc}")
+        return
+    report_parts = _exact_front_matter_parts(report_text)
+    if report_parts is None:
+        errors.append(f"{rule_id}: {workbook_path}: evidence report lacks front matter")
+        return
+    report_block, report_body = report_parts
+    if _unsupported_yaml_key_syntax(report_block):
+        errors.append(f"{rule_id}: {workbook_path}: evidence report uses unsupported YAML key syntax")
+        return
+    report_fields: Dict[str, Optional[str]] = {}
+    parsed_report_fields = _flat_front_matter_fields(report_block)
+    for key in ("status", "reviewer", "provenance", "reviewed_gate_id", "workbook_ref"):
+        value, quoted, field_error = _unique_top_level_scalar(parsed_report_fields, key)
+        if field_error:
+            errors.append(f"{rule_id}: {workbook_path}: evidence report {field_error}")
+        elif key == "reviewed_gate_id" and not quoted:
+            errors.append(f"{rule_id}: {workbook_path}: reviewed_gate_id must be a quoted string")
+        report_fields[key] = value
+    if report_fields["status"] != "completed":
+        errors.append(f"{rule_id}: {workbook_path}: evidence report must have status completed")
+    reviewer = report_fields["reviewer"]
+    if (
+        not _is_named_identity(reviewer)
+        or _normalized_identity(reviewer) == _normalized_identity(workbook_owner)
+    ):
+        errors.append(f"{rule_id}: {workbook_path}: evidence reviewer must be named and distinct from workbook owner")
+    if report_fields["provenance"] != "reviewer_authored":
+        errors.append(f"{rule_id}: {workbook_path}: evidence provenance must be reviewer_authored")
+    root_real = os.path.realpath(repo_root)
+    workbook_real = os.path.realpath(workbook_path)
+    try:
+        workbook_ref = os.path.relpath(workbook_real, root_real).replace("\\", "/")
+    except ValueError:
+        workbook_ref = ""
+    if not workbook_ref or report_fields["workbook_ref"] != workbook_ref:
+        errors.append(f"{rule_id}: {workbook_path}: evidence report must reference this exact workbook")
+    visible_report_lines = list(
+        _markdown_lines_outside_fences(report_body, include_blank_lines=True)
+    )
+    if _contains_unsupported_raw_markup(visible_report_lines):
+        errors.append(f"{rule_id}: {workbook_path}: evidence report cannot use raw HTML/XML markup")
+    verdict_lines = _mask_inline_code_spans("\n".join(visible_report_lines)).splitlines()
+    verdicts: List[str] = []
+    standalone_verdicts: List[str] = []
+    for index, line in enumerate(verdict_lines):
+        if not line.strip() or line != line.lstrip(" \t"):
+            continue
+        normalized = re.sub(r"[*_]", "", line.strip()).strip()
+        match = re.match(r"^Verdict\s*:\s*(.*?)\s*$", normalized, flags=re.IGNORECASE)
+        if not match:
+            continue
+        verdicts.append(match.group(1))
+        before_is_blank = index == 0 or not verdict_lines[index - 1].strip()
+        after_is_blank = index + 1 == len(verdict_lines) or not verdict_lines[index + 1].strip()
+        if before_is_blank and after_is_blank:
+            standalone_verdicts.append(match.group(1))
+    blocking_pause_verdicts = {"Needs revision", "Awaiting owner approval"}
+    if (
+        len(verdicts) != 1
+        or verdicts[0] not in blocking_pause_verdicts
+        or len(standalone_verdicts) != 1
+        or standalone_verdicts[0] not in blocking_pause_verdicts
+        or verdicts[0] != standalone_verdicts[0]
+    ):
+        errors.append(
+            f"{rule_id}: {workbook_path}: evidence must contain one canonical blocking verdict: "
+            "Needs revision or Awaiting owner approval"
+        )
+    if report_fields["reviewed_gate_id"] != gate_id:
+        errors.append(f"{rule_id}: {workbook_path}: evidence report must bind reviewed_gate_id to '{gate_id}'")
+
+
+def check_status_vs_checklist(
+    files: List[str], errors: List[str], rule_id: str, repo_root: Optional[str] = None
+) -> None:
+    """VS035: enforce terminal status and permit only a recorded blocking active-gate pause."""
     enforced = {"completed", "active"}
+    nonterminal_execution_states = {"ready", "executing", "paused"}
     for path in files:
         text = read_text(path)
-        fm, body = split_front_matter(text)
+        exact_parts = _exact_front_matter_parts(text)
+        if exact_parts is not None:
+            exact_block, exact_body = exact_parts
+            parsed_fields = _flat_front_matter_fields(exact_block)
+            fm_block, body = exact_block, exact_body
+            active_fields = parsed_fields
+        else:
+            malformed_candidate = _front_matter_block(text)
+            candidate_fields = (
+                _flat_front_matter_fields(malformed_candidate)
+                if malformed_candidate is not None else []
+            )
+            if _field_declared(candidate_fields, "active_gate"):
+                errors.append(
+                    f"{rule_id}: {path}: invalid active_gate: requires exact front-matter delimiter lines"
+                )
+                continue
+            fm, body = split_front_matter(text)
+            fm_block = _front_matter_block(text)
+            parsed_fields = []
+            active_fields = []
+        if fm_block is not None and _field_declared(active_fields, "active_gate"):
+            branch_errors: List[str] = []
+            if _unsupported_yaml_key_syntax(fm_block):
+                branch_errors.append("active_gate front matter cannot use YAML merge, explicit or escaped-key syntax")
+            gate, gate_errors = _parse_active_gate_block(fm_block, parsed_fields)
+            branch_errors.extend(gate_errors)
+            status, _, status_error = _unique_top_level_scalar(parsed_fields, "status")
+            workbook_id, _, id_error = _unique_top_level_scalar(parsed_fields, "id")
+            workbook_owner, _, owner_error = _unique_top_level_scalar(parsed_fields, "owner")
+            for message in (status_error, id_error, owner_error):
+                if message:
+                    branch_errors.append(message)
+            if status != "active":
+                branch_errors.append("active_gate is permitted only with status active")
+            if not re.fullmatch(r"[A-Za-z0-9_]+", workbook_id or ""):
+                branch_errors.append("active-gate workbook id is empty")
+            if not _is_named_identity(workbook_owner):
+                branch_errors.append("active-gate workbook owner is empty")
+            if _field_declared(parsed_fields, "checklist_allowance"):
+                branch_errors.append("active_gate cannot be combined with checklist_allowance")
+            for key in ("execution_status", "completion_state", "receipt_status"):
+                if _field_declared(parsed_fields, key):
+                    value, quoted, field_error = _unique_top_level_scalar(parsed_fields, key)
+                    if field_error:
+                        branch_errors.append(field_error)
+                    elif key == "execution_status" and (
+                        value is None or value.casefold() not in nonterminal_execution_states
+                    ):
+                        branch_errors.append(f"active_gate cannot accompany unknown or terminal {key} '{value}'")
+                    elif key != "execution_status" and (quoted or value not in {"null", "~"}):
+                        branch_errors.append(f"active_gate cannot accompany non-null {key} '{value}'")
+            if branch_errors:
+                for message in branch_errors:
+                    errors.append(f"{rule_id}: {path}: invalid active_gate: {message}")
+                continue
+            assert gate is not None and status == "active" and workbook_id and workbook_owner
+            _check_active_gate_queue(body, gate["gate_id"], errors, rule_id, path)
+            _check_active_gate_evidence(
+                path, repo_root, gate["evidence_ref"], gate["gate_id"], workbook_owner, errors, rule_id,
+            )
+            continue
+
+        if exact_parts is not None:
+            # Keep the legacy dict interpretation only for documents outside the
+            # active-gate contract.
+            fm, body = split_front_matter(text)
+            fm_block = _front_matter_block(text)
         status = fm.get("status")
         if status not in enforced:
             continue
         open_items = _open_checklist_items(body)
-        fm_text = ""
-        if text.startswith("---"):
-            end_idx = text.find("\n---", 3)
-            if end_idx != -1:
-                fm_text = text[3:end_idx]
+        fm_text = fm_block or ""
         if open_items:
             allowance = _parse_checklist_allowance(fm_text)
             exempt: set = set()
@@ -1133,22 +1659,21 @@ def check_status_vs_checklist(files: List[str], errors: List[str], rule_id: str)
                 oi = allowance["open_items"]
                 if len(oi) != len(set(oi)):
                     a_errs.append("duplicate open_items entries")
-                for it in oi:
-                    if it not in open_items:
-                        a_errs.append(f"listed allowance item is not an open checkbox: '{it}'")
+                for item in oi:
+                    if item not in open_items:
+                        a_errs.append(f"listed allowance item is not an open checkbox: '{item}'")
                 if a_errs:
                     for ae in a_errs:
                         errors.append(f"{rule_id}: {path}: invalid checklist_allowance: {ae}")
                 else:
                     exempt = set(oi)
-            unexplained = [it for it in open_items if it not in exempt]
+            unexplained = [item for item in open_items if item not in exempt]
             if unexplained:
                 sample = "; ".join(unexplained[:3])
                 errors.append(
                     f"{rule_id}: {path}: status '{status}' with {len(unexplained)} "
                     f"unexplained open checklist item(s): {sample}"
                 )
-
 
 def check_workflow_routing_contract(
     files: List[str],
@@ -2744,7 +3269,7 @@ def main() -> int:
                 paths, errors, warnings, rule_id, _allow, _work_repos, severity
             )
         elif rule_id == "VS035":
-            check_status_vs_checklist(paths, errors, rule_id)
+            check_status_vs_checklist(paths, errors, rule_id, repo_root)
         elif rule_id == "VS036":
             check_run_family_graph_contract(rule.get("params", {}), repo_root, errors, warnings)
         elif rule_id == "VS037":
