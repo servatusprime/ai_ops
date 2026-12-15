@@ -1,9 +1,9 @@
 ---
 title: Guide: AI Workbooks
-version: 1.11.2
+version: 1.11.5
 status: active
 license: Apache-2.0
-last_updated: 2026-11-06
+last_updated: 2026-12-13
 owner: ai_ops
 related:
 - ./guide_markdown_authoring.md
@@ -89,6 +89,40 @@ five headings VS024 pins, the reviewer-checked content areas and the gate behavi
 workbook template (`wb_template_generic.md`) lays them out in order and carries a trigger
 table; the conditional contracts in this section (2.1 onward) are read only when a trigger
 fires.
+
+### VS035 R-6 forward_handoff
+
+Use the R-6 allowance only for uniquely listed, exact open task labels handed to
+the workbook identified by its own id, with a nonempty rationale. It does not
+complete the receiving work or grant execution or acceptance authority. Do not
+combine it with active_gate; the canonical rules and limits are in
+spec_workbook_structure.md.
+
+### VS035 active review pause
+
+Keep a workbook active when a real review gate blocks the next queue item. Use
+active_gate only when the review report is already in the same repo and records
+the exact workbook, open gate and one blocking verdict: Needs revision while
+review work remains, or Awaiting owner approval after review clears but the
+requestor decision is pending. The latter is a pause only, not an approval or
+execution authority. Put the verdict on one visible top-level line outside
+comments and code; conflicting
+top-level verdicts fail. Reports with HTML block/visibility elements,
+declarations, processing instructions, multiline openers or CDATA outside
+comments or fenced code are rejected. Same-line inline-code spans are masked; put multiline examples in fenced blocks. Complete every earlier queue item, including
+indented nested task rows, first. Keep the gate at column zero; do not put indented
+fenced code or raw markup in the workbook body. Later items stay visibly unchecked.
+The verdict must be an unindented paragraph bounded by blank lines or document
+boundaries. Quote the dotted gate ID as a string; keep metadata flat and do not use
+YAML merge keys. Use exact `---` lines for active-gate frontmatter boundaries.
+
+The report must bind the gate with top-level `reviewed_gate_id` metadata; a gate
+mention in prose is not enough. The validator checks the pause structure; it does
+not decide project facts or operator intent. It grants no execution or promotion
+authority. Do not convert a review pause into a checklist allowance, add a new
+review workflow, or mark the workbook completed. See spec_workbook_structure.md
+for the enforced fields and failure cases. This reuses the workbook queue and
+existing review evidence to keep the pause visible to a cold-start CSCC agent.
 
 ## 2.0.1 Approvals and Decisions
 

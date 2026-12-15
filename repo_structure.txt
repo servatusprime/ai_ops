@@ -442,6 +442,9 @@
 |       +-- tests/
 |           |-- .gitkeep
 |           +-- test_template_module_smoke.py
+|-- 90_Sandbox/
+|   +-- ai_workbooks/
+|       +-- wb_vs035_active_gate_contract_01_2026-12-10.md
 |-- AGENTS.md
 |-- CHANGELOG.md
 |-- CLAUDE.md
