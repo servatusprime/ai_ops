@@ -4,9 +4,9 @@ id: spec_workbook_structure
 module: admin
 status: active
 license: Apache-2.0
-version: 0.3.2
+version: 0.3.5
 created: 2026-01-31
-updated: 2026-11-16
+updated: 2026-12-10
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -106,6 +106,99 @@ Required gate behavior:
   vocabulary and required routing fields; the expanded material-delegation body
   block remains reviewer-checked.
 
+### VS035 R-6 forward_handoff allowance
+
+VS035 evaluates checklist_allowance only when an active or completed workbook
+contains at least one open dash-checkbox item. In that case, a top-level
+checklist_allowance may record a bounded forward handoff. The accepted fields are:
+
+- kind is exactly forward_handoff.
+- target_artifact is nonempty. If the workbook declares an id, target_artifact
+  must equal that exact id; other workbook metadata rules require the id.
+- open_items is a list of unique task labels that are currently open.
+- rationale is nonempty.
+
+Each listed task must match a currently open checkbox label exactly. When open
+items exist, every other open dash-checkbox item remains unexplained and fails
+VS035; duplicate or stale list entries, an unsupported kind, or missing
+target/rationale also fail. These items are counted outside triple-backtick fenced
+code. When no open dash-checkbox item exists, legacy VS035 does not inspect the
+checklist_allowance block. The validator checks the declared structure and exact
+task binding; it does not decide whether the rationale is semantically sound or
+who had authority to make the handoff decision.
+
+For example, a C.4 preparation row may hand off a C.5 receipt-running row. The
+allowance only exempts the named open row from VS035's unexplained-open-item
+calculation. It does not mark the receiving work complete, satisfy an acceptance
+gate, or grant execution, promotion, commit or push authority. The receiving
+work remains visible and governed by its owner. Do not use a broad interim
+allowance to hide unrelated open work.
+
+An active_gate review pause and checklist_allowance are mutually exclusive. Use
+the active_gate contract below only for a current blocking review or owner-approval pause.
+
+### VS035 active review pause
+
+An active workbook with open queue work may use one active_gate declaration only to
+record a current blocking review or owner-approval pause:
+
+  active_gate:
+    gate_id: "7.5"
+    evidence_ref: "90_Sandbox/ai_workbooks/<bundle>/review_<pass>.md"
+
+The report must contain exactly one canonical standalone verdict: Needs revision
+when review work remains, or Awaiting owner approval when review is nonblocking
+but requestor approval remains outstanding. Awaiting owner approval still blocks
+work; it does not record, infer or grant approval or execution, promotion, commit
+or push authority. Ordinary nonblocking verdicts such as Pass do not qualify.
+
+The validator requires exact `---` front-matter delimiter lines and unique
+top-level status, id, owner and active_gate fields; status must remain active.
+Quoted duplicate field names and inline comments, including an empty active_gate
+header followed by a comment, are handled by the narrow flat parser; YAML merge
+keys, explicit/escaped key spellings and other structured values fail closed. The
+quoted gate ID is one exact dotted-numeric item in the single Ordered Execution
+Queue section. The gate task must start in column zero and remain unchecked. All
+earlier queue items, including indented nested task rows, must be checked, and
+later work may remain open. Markdown task markers using dash, plus, asterisk or
+numbered-list bullets are recognized; an unnumbered earlier task fails closed. Do
+not combine active_gate with checklist_allowance or unknown/terminal
+execution state fields. Permitted nonterminal values are execution_status `ready`,
+`executing` or `paused`; completion_state and receipt_status, if present, must be
+unquoted YAML null (`null` or `~`).
+Indented fenced code inside the Ordered Execution Queue is rejected because its
+task markers cannot be distinguished from executable queue rows. HTML
+block/visibility elements,
+declarations and processing instructions in the workbook body are
+rejected because they can conceal queue structure. Only same-line inline-code spans are
+masked; use fenced code blocks for multiline raw-markup examples.
+
+The evidence reference is a repository-relative Markdown report under
+90_Sandbox/ai_workbooks, contained in the configured repo root and free of
+reparse-point path components. The completed report must identify the exact
+workbook path, name a non-placeholder reviewer distinct from the workbook owner,
+declare reviewer_authored provenance, set the unique top-level
+`reviewed_gate_id` to the exact gate ID, and contain exactly one canonical blocking
+top-level line: Verdict: Needs revision or Verdict: Awaiting owner approval, in an unindented standalone paragraph
+bounded by blank lines or document boundaries. Blockquoted, list-continuation,
+indented, inline-code, HTML-commented or fenced verdicts do not bind the report.
+HTML block/visibility elements, declarations, processing instructions, multiline
+openers and CDATA outside comments and fenced code are rejected. Same-line inline-code
+spans are masked; use fenced blocks for multiline examples.
+Contradictory recognizable top-level verdicts fail closed. Gate mentions in report
+prose or fenced/historical text do not bind the report. Missing, ambiguous,
+nonblocking, foreign or malformed evidence fails closed.
+
+This records a blocker only. It does not authenticate reviewer identity, owner
+attestation or semantic project decisions, and it grants no execution, promotion
+or commit authority. Completed status remains strict. The separate R-6
+forward_handoff allowance only excuses its exact listed open tasks from this
+validator's unexplained-open-item check; it does not claim those tasks are
+complete or authorize their execution. The validator does not prove evidence
+freshness beyond its exact workbook and gate bindings, so stale blocking evidence
+can only keep work paused; it cannot authorize progress or make a terminal
+workbook pass.
+
 Execution Steps content MUST include:
 
 - At least one explicit decision gate (proceed, revise, pause or abort), and
@@ -167,6 +260,10 @@ forbidden. All entries in a block must use the same path anchor convention.
 
 ## Change Log
 
+- 0.3.5 (2026-12-10): Defined the fail-closed R-6 forward_handoff contract and its authority boundary.
+- 0.3.4 (2026-12-10): Bound active pauses to exact reviewer gate metadata; clarified flat
+  parsing, visible verdicts, nested queue rows and state limits.
+- 0.3.3 (2026-12-10): Documented the fail-closed VS035 active review pause while preserving strict completed and R-6 behavior.
 - 0.3.2 (2026-11-16): Added the workbook-folder rule (VS040), the bundle file budget (VS041),
   status in one place, and computed progress.
 - 0.3.1 (2026-11-06): VS024 validates workbook frontmatter routing vocabulary;

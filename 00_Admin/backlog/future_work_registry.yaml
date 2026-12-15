@@ -496,18 +496,21 @@ entries:
     source_workbook: >-
       99_Trash/wb_run_family_graph_architecture_uplift_01_2026-07-16/wb_run_family_graph_architecture_uplift_01.md
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_vs035_active_gate_contract_01_2026-12-10.md
     scope: >-
       Document the fail-closed R-6 `checklist_allowance` contract in an
       authoritative workbook/governance spec and redesign or narrow VS035's
       `active`-status branch so a correctly active workbook paused at a declared
-      downstream gate does not require perpetual verbatim allowance maintenance.
+      downstream gate, including pending owner approval after a nonblocking review,
+      does not require perpetual verbatim allowance maintenance. This pause remains
+      blocking and does not authenticate approval or authorize execution.
       Preserve strict completed-state enforcement and fail-closed validation.
       Reconcile `validate_repo_rules.py`, validator configuration, workbook
-      templates/guidance, fixtures, and governed-repo validator parity through a
-      separately approved Level-4 workbook. The proposed 44-item allowance in
-      the source workbundle is an interim operator decision surface, not the
-      durable contract.
+      templates/guidance, fixtures, and the WorkOps shared-engine consumer through
+      this separately approved Level-4 workbook. The governed-repo local-validator rollout
+      remains a separate Level-4 boundary tracked by fw_20261204_01. The proposed
+      44-item allowance in the source workbundle is an interim operator decision
+      surface, not the durable contract.
     priority: high
     benefit: high
     effort: m
@@ -526,9 +529,11 @@ entries:
         run-family graph uplift Claude round-3 finding C-02 and proposed VS035
         checklist allowance for director-run-family-graph-001
       note: >-
-        VS035 currently documents R-6 only in Python, and this run is the first
-        active gated workbook to exercise the branch. The workbook correctly
-        remained active and did not self-authorize the allowance.
+        At baseline, R-6 was implemented in Python without authoritative spec text.
+        This Level-4 workbook documents that contract and the active review and
+        owner-approval pauses. The owner-wait state does not confer authority. ai_ops
+        and WorkOps share the validated engine; the governed-repo local-validator
+        rollout remains separately tracked by fw_20261204_01.
     notes: >-
       Keep this separate from the run-family canonical uplift. The C-02
       completed-state sub-slice originally routed here (mid-execution CC-01) was
@@ -538,6 +543,25 @@ entries:
       VS035 active-state redesign -- remains open, so completion_workbook and
       proposed_workbook are reset to null. Interim allowance approval does not
       complete or supersede this item.
+
+      2026-12-10 execution update: proposed_workbook now points to the active
+      Level-4 execution workbook. The shared ai_ops/WorkOps engine is in scope;
+      governed-repo local-engine parity remains fw_20261204_01. completion_workbook
+      remained null pending requestor review and acceptance at that 2026-12-10 checkpoint. No commit or push was
+      included in that execution.
+
+      2026-12-11 final review update: Sol's independent replay cleared the
+      baseline implementation. At that 2026-12-11 checkpoint, requestor review and acceptance were pending.
+
+      2026-12-11 M1 amendment: the active-gate pause now accepts a canonical
+      Awaiting owner approval verdict after a nonblocking review. It remains a
+      blocker, not an approval or execution authorization. Focused fixtures pass;
+      Sol delta review passed; final ai_ops validation is 0 errors with 18 existing
+      VS022 warnings. At that 2026-12-11 checkpoint, requestor acceptance and landing were pending.
+
+      2026-12-13 requestor acceptance update: the VS035 result was accepted.
+      At that acceptance checkpoint, landing and receipt-backed registry closeout remained pending; no commit or
+      push had been authorized at that time.
 
   - id: fw_20260721_03
     title: Remove Director-receipt dependency from run-family adoption handoff

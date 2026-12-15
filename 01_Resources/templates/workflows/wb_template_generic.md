@@ -3,7 +3,7 @@ title: "<Workbook title>"
 id: wb_<topic>_<scope>
 status: planned
 license: Apache-2.0
-version: 0.1.0
+version: 0.1.2
 created: YYYY-MM-DD
 last_updated: YYYY-MM-DD
 owner: ai_ops
@@ -24,6 +24,13 @@ description: >-
   <One or two lines: what this workbook changes and where. Read by /work_status and reviewers.>
 related_refs:
   - 00_Admin/specs/spec_workbook_structure.md
+# Optional only at a current blocking review or owner-approval pause; see spec_workbook_structure.md.
+# Do not combine this with the separate R-6 forward_handoff checklist allowance.
+# active_gate:
+#   gate_id: "7.5"  # must be a quoted dotted numeric string
+#   evidence_ref: "90_Sandbox/ai_workbooks/<bundle>/review_<pass>.md"
+#   # Use Verdict: Needs revision or Awaiting owner approval; neither grants authority.
+#   # The report front matter binds this exact ID as reviewed_gate_id: "7.5".
 cost_governance:  # review budget per crosscheck.md "Loop Control"; null = thrift judgment
   session_token_budget: null
   model_routing: {review: null}
