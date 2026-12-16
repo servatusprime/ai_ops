@@ -483,9 +483,44 @@ def check_repository_map_index_contract(mod) -> None:
         )
 
 
+def check_workbook_path_types(mod) -> None:
+    """Workbook walks must pass Path objects to the shared reparse checker."""
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory) / "90_Sandbox" / "ai_workbooks" / "wb_example"
+        (folder / "nested").mkdir(parents=True)
+        (folder / "README.md").write_text("---\nauthority_level: 3\n---\n", encoding="utf-8")
+        (folder / "nested" / "wb_example.md").write_text("# Example\n", encoding="utf-8")
+        original = mod.is_reparse
+
+        def checked(path):
+            if not isinstance(path, Path):
+                raise TypeError("reparse checker requires a Path")
+            return original(path)
+
+        errors: list[str] = []
+        warnings: list[str] = []
+        with mock.patch.object(mod, "is_reparse", side_effect=checked):
+            mod.check_workbook_presence(
+                directory, ["90_Sandbox/ai_workbooks/wb_*"], 3, "wb_*.md",
+                [], errors, warnings, "error", "VS040", readme_globs=[],
+            )
+            mod.check_workbook_presence(
+                directory, [], 3, "wb_*.md", [], errors, warnings, "error", "VS040",
+                readme_globs=["90_Sandbox/ai_workbooks/**/README.md"],
+            )
+            mod.check_bundle_file_budget(
+                directory, ["90_Sandbox/ai_workbooks/wb_*"], 10,
+                [], errors, warnings, "warning", "VS041",
+            )
+        check("workbook and bundle walks use Path for reparse checks", not errors and not warnings)
+
+
 def main() -> int:
     mod = load()
     check_repository_map_index_contract(mod)
+    check_workbook_path_types(mod)
 
     # 1. status enum (VS003)
     for good in ["planned", "stub", "active", "completed", "deprecated"]:
