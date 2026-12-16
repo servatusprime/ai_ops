@@ -211,6 +211,7 @@ def main() -> int:
                 "00_Admin.tests.test_workflow_export_workspace_preview",
                 "00_Admin.tests.test_claude_settings_policy",
                 "00_Admin.tests.test_release_quality_gate",
+                "00_Admin.tests.test_resolve_publication_checks",
                 "00_Admin.tests.test_validation_command_policy",
                 "00_Admin.tests.test_closeout_security_head",
                 "00_Admin.tests.test_closeout_security_receipt",

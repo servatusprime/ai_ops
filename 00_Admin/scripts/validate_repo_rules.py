@@ -1564,7 +1564,7 @@ def _check_active_gate_evidence(
 def check_status_vs_checklist(
     files: List[str], errors: List[str], rule_id: str, repo_root: Optional[str] = None
 ) -> None:
-    """VS035: enforce terminal status and permit only a recorded blocking active-gate pause."""
+    """VS035: enforce completed checklists and validate declared active gates and handoffs."""
     enforced = {"completed", "active"}
     nonterminal_execution_states = {"ready", "executing", "paused"}
     for path in files:
@@ -1633,12 +1633,32 @@ def check_status_vs_checklist(
             continue
 
         if exact_parts is not None:
-            # Keep the legacy dict interpretation only for documents outside the
-            # active-gate contract.
             fm, body = split_front_matter(text)
             fm_block = _front_matter_block(text)
-        status = fm.get("status")
-        if status not in enforced:
+        fields = [field for field in _flat_front_matter_fields(fm_block or "") if field[1] == 0]
+        claims: Dict[str, Optional[str]] = {}
+        claim_errors: List[str] = []
+        if _unsupported_yaml_key_syntax(fm_block or ""):
+            claim_errors.append("unsupported YAML key syntax in completion metadata")
+        for key in ("status", "execution_status", "completion_state"):
+            if not _field_declared(fields, key):
+                continue
+            value, quoted, error = _unique_top_level_scalar(fields, key)
+            if error or (quoted and value is not None and "\\" in value) or value == "":
+                claim_errors.append(error or f"'{key}' is not a readable scalar")
+            else:
+                claims[key] = value
+        if claim_errors:
+            for message in claim_errors:
+                errors.append(f"{rule_id}: {path}: invalid completion metadata: {message}")
+            continue
+        status = claims.get("status")
+        completion_claim = (
+            status == "completed"
+            or claims.get("execution_status") == "completed"
+            or claims.get("completion_state") == "ready_for_receipt"
+        )
+        if status not in enforced and not completion_claim:
             continue
         open_items = _open_checklist_items(body)
         fm_text = fm_block or ""
@@ -1668,10 +1688,10 @@ def check_status_vs_checklist(
                 else:
                     exempt = set(oi)
             unexplained = [item for item in open_items if item not in exempt]
-            if unexplained:
+            if unexplained and completion_claim:
                 sample = "; ".join(unexplained[:3])
                 errors.append(
-                    f"{rule_id}: {path}: status '{status}' with {len(unexplained)} "
+                    f"{rule_id}: {path}: completion claim with {len(unexplained)} "
                     f"unexplained open checklist item(s): {sample}"
                 )
 

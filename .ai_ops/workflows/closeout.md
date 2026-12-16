@@ -2,7 +2,7 @@
 description: Prepare a read-only closeout packet, then publish through exact approval-gated commit, push, and PR-merge steps.
 name: closeout
 kind: workflow
-version: 0.10.2
+version: 0.10.3
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -183,6 +183,18 @@ Publication preflight is an evidence record, not a prose assertion:
 base/head, required checks, merge method, remote, and verified pre-commit and
 commit-msg runtime evidence, and the approval packet schema binds that record
 to the projected tree.
+
+For GitHub, resolve required checks from provider evidence with
+`python 00_Admin/scripts/resolve_publication_checks.py --repo-root <repo>
+--hook-evidence <verified-hooks.json>`. It emits packet-compatible JSON.
+When `gh` is unavailable, use the authenticated GitHub connector to collect
+repository and branch metadata plus the complete parent-inclusive ruleset
+inventory and details. Supply that snapshot with `--provider-snapshot`.
+Reuse the same snapshot for the same repository and base for up to 15 minutes.
+Refresh on expiry or a policy change. Unknown protection, unsupported ruleset
+conditions, and unverified hooks stop packet preparation. Do not ask the
+requestor to identify checks available from the provider. The packet binds
+the resulting evidence to the selected branch and projected tree.
 
 On Windows, if Git's MSYS hook launcher fails with the specific
 `NtCreateDirectoryObject` error, the packet applier may retry the repository's

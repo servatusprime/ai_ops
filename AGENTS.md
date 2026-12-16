@@ -196,7 +196,8 @@ Control.
 - **Blocked:** Issue cannot be resolved without user input. Report blocker.
 - **Max iterations (3):** Persistent issues remain. Report partial completion with remaining gaps.
 
-**Never report "done" after a single pass.** The first pass often misses edge cases.
+Report "done" after a clean substantive pass. If a pass finds gaps, repair them
+and verify the affected outputs before reporting completion.
 
 **Circuit Breakers:** Self-interrupt conditions for unattended execution (token budget exceeded,
 scope creep, authority escalation, stale context, consecutive tool failures): PARK and emit PDR.

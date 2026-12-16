@@ -2,7 +2,7 @@
 description: Conduct a structured peer review of work.
 name: crosscheck
 kind: workflow
-version: 0.3.0
+version: 0.3.1
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -42,7 +42,7 @@ Conduct a structured crosscheck of work.
 ## Inputs and Preconditions
 
 - Target artifact(s) or scope must be provided or confirmed.
-- Review format (inline notes or review file) will be confirmed during execution if not specified.
+- Review format defaults to a review file when unspecified. Ask when the choice materially affects scope or authority.
 - Review type must be selected: `design`, `mid_execution`, or `completion`.
 - Review direction should be selected: `top-down`, `bottom-up`, or `hybrid`.
 - Review strictness should be selected: `standard` or `strict`.
@@ -125,14 +125,14 @@ review-local defaults and workflow-specific deltas.
    bootstrap rereads.
 2. If bootstrap requirements are missing or unverifiable, apply bootstrap
    guard: use `fresh_bootstrap` tier (read `AGENTS.md`) before review steps.
-3. Ask which review style is requested: inline notes or review file.
+3. Use the requested review style, or the default when unspecified. Ask when the choice materially affects scope or authority.
    - **Default**: If unspecified, use **Review File** (non-destructive).
-4. Ask for review type if not specified: `design`, `mid_execution`, or
+4. Use the requested review type or the default if unspecified: `design`, `mid_execution`, or
    `completion`.
    - **Default**: `mid_execution`
 5. If user requested audit-style review, set strictness to `strict` and
    direction to `hybrid` unless user explicitly overrides direction.
-6. Ask for review direction if not specified.
+6. Use the requested review direction or the applicable default if unspecified.
    - **Default** by review type:
      - design or mid-execution -> `top-down`
      - completion -> `bottom-up`
@@ -153,6 +153,22 @@ review-local defaults and workflow-specific deltas.
      inventory on the workbook's Ordered Execution Queue and evidence ledger
      rather than staged diff.
    - **Hybrid**: run top-down first, then bottom-up, then reconcile discrepancies.
+   Within these existing passes, trace a consequential handoff when Level 3+
+   governed work crosses a boundary that changes authority, enables a
+   protected write, or admits a completion receipt. Add the trace to the
+   existing evidence ledger: last proven state and evidence; next required
+   review or approval and its owner; first consuming gate or command and the
+   artifact/verdict it accepts; controlling contract and critical acceptance
+   and refusal evidence; any mutable-state or post-lock revalidation, rollback,
+   or exact-value binding the consumer requires; and each unresolved gap and
+   owner. Verify control order and predicates against existing tests or other
+   evidence rather than intended behavior. A valid owner-approval wait is a
+   blocking state, not proof of approval. A materially unproven or contradictory
+   handoff blocks readiness. Preserve historical blocking reports; when the
+   next consumer requires a different verdict contract, provide a separate
+   typed report that the consumer accepts instead of appending a passing
+   verdict to incompatible history. For non-applicable reviews, add no trace or
+   review step.
 10. For workbook/runbook/spine scope, run an execution-topology
     alignment pass:
     - verify `execution_topology`, `activated_lanes`, `delegation_policy`, and
@@ -171,7 +187,16 @@ review-local defaults and workflow-specific deltas.
       readiness signals instead of forcing `VS025`.
     - For each `VS025` warning, record disposition (intentional or oversight).
 12. Run a cross-repo reference contract check on touched artifacts:
-    - In `ai_ops` scope, flag concrete governed-repo names/paths as findings.
+    - In `ai_ops` scope, flag any concrete governed-repo names or paths in
+      canonical `ai_ops` artifacts. These artifacts must use generic
+      governed-repo placeholders. In published `ai_ops` artifacts that are not
+      canonical, flag concrete names/paths when they act as governance
+      references, routes, or operational dependencies.
+    - A concrete repo-relative path may appear as a citation in an explicitly
+      authorized, ignored `90_Sandbox/` work packet or review report when it
+      identifies scoped read-only evidence. Label it read-only. This exception
+      grants no authority to modify or operate in that governed repo and does
+      not make the citation a portable governance reference.
     - In governed-repo scope, verify ai_ops governance references are
       repo-relative and not machine-local absolute paths.
 13. Apply cross-surface evidence discipline:
@@ -253,17 +278,20 @@ review-local defaults and workflow-specific deltas.
 
 1. Apply bootstrap guard before review steps.
 2. If routing resolved `resume_same_scope`, continue without bootstrap rereads.
-3. Ask which review style is requested.
-4. Ask for review type if not specified (`design`, `mid_execution`,
+3. Use the requested review style or the default if unspecified.
+4. Use the requested review type or the default if unspecified (`design`, `mid_execution`,
    `completion`).
    - **Default**: `mid_execution`
 5. If user requested audit-style review, use `strict + hybrid` unless user
    explicitly overrides direction.
-6. Use simplified review structure (no workbundle context):
+6. Use the requested direction or the applicable default. For unspecified
+   direction, design and mid-execution use top-down, and completion uses
+   bottom-up. Ask when ambiguity materially affects scope or authority.
+7. Use simplified review structure (no workbundle context):
    - Summary of changes
    - Key observations
    - Recommendations
-7. Do not reference ai_ops internal paths or templates.
+8. Do not reference ai_ops internal paths or templates.
 
 ## Loop Control
 
@@ -283,8 +311,6 @@ dispositions; `quality_loop_convergence_template.md` is the loop-control contrac
    Workbook Preflight Gate until the requestor sets one of the two, recorded in the resume-delta
    block; there is no silent mapping. A partial review records completed and remaining checks,
    evidence, and next action; continuation or packet splitting consumes the same counter.
-   A tier-0 records-only review is capped at one read plus one fix-verify pass;
-   a records-only edit does not reopen that review.
 3. **Cap decisions.** A loop, delta-pass, or review-budget cap hit goes to a decision card,
    never silent acceptance. In-scope remediation and focused verification continue without
    a new request; scope, authority, budget/cap, safety, or publication triggers create a
