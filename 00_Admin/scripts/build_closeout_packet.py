@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 
 PACKET_VERSION = "0.3.1"
+AI_OPS_ROOT = Path(__file__).resolve().parents[2]
 PACKET_SCHEMA_PATH = (
     Path(__file__).resolve().parents[1]
     / "configs"
@@ -575,19 +576,35 @@ def publication_preflight_snapshot(
 
 
 def routing_snapshot(repo: Path, *, allow_fixture_defaults: bool = False) -> dict[str, Any]:
-    """Load the canonical packet limits instead of silently using code defaults."""
-    path = repo / "00_Admin" / "configs" / "context_routing.yaml"
-    if not path.is_file() or _has_reparse_component(path, repo):
-        if not allow_fixture_defaults:
-            raise PacketError("context_routing.yaml is required for a governed packet")
-        return {
-            "source": "builtin_defaults",
-            "path": "",
-            "version": "builtin",
-            "sha256": "builtin",
-            "limits": dict(DEFAULT_LIMITS),
-            "packet_root": str(DEFAULT_PACKET_ROOT).replace("\\", "/"),
-        }
+    """Resolve packet limits from the target override or shared ai_ops contract."""
+    relative_path = Path("00_Admin") / "configs" / "context_routing.yaml"
+    target_path = repo / relative_path
+    if os.path.lexists(target_path):
+        if not target_path.is_file() or _has_reparse_component(target_path, repo):
+            raise PacketError("target context_routing.yaml exists but is not a regular non-reparse file")
+        path = target_path
+        source = "context_routing"
+        path_label = relative_path.as_posix()
+    else:
+        shared_path = AI_OPS_ROOT / relative_path
+        if os.path.lexists(shared_path):
+            if not shared_path.is_file() or _has_reparse_component(shared_path, AI_OPS_ROOT):
+                raise PacketError("shared ai_ops context_routing.yaml exists but is not a regular non-reparse file")
+            path = shared_path
+            source = "ai_ops_context_routing"
+            path_label = relative_path.as_posix()
+        else:
+            if not allow_fixture_defaults:
+                raise PacketError("context_routing.yaml is missing from both the target repo and shared ai_ops")
+            return {
+                "source": "builtin_defaults",
+                "path": "",
+                "version": "builtin",
+                "sha256": "builtin",
+                "limits": dict(DEFAULT_LIMITS),
+                "packet_root": str(DEFAULT_PACKET_ROOT).replace("\\", "/"),
+            }
+
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     contract = data.get("closeout_packet")
     if not isinstance(contract, dict) or not isinstance(contract.get("limits"), dict):
@@ -601,8 +618,8 @@ def routing_snapshot(repo: Path, *, allow_fixture_defaults: bool = False) -> dic
     packet_root = str(contract.get("packet_root", str(DEFAULT_PACKET_ROOT))).replace("\\", "/")
     _safe_path(packet_root)
     return {
-        "source": "context_routing",
-        "path": "00_Admin/configs/context_routing.yaml",
+        "source": source,
+        "path": path_label,
         "version": str(contract.get("version", "unknown")),
         "sha256": sha256_file(path),
         "limits": limits,

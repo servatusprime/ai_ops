@@ -3,9 +3,9 @@ title: Spec - Context Routing Runtime Design
 id: spec_context_routing_runtime
 module: ai_ops
 status: active
-version: 0.2.2
+version: 0.2.3
 created: 2026-03-14
-updated: 2026-10-23
+updated: 2026-12-15
 owner: ai_ops
 ai_generated: true
 spec_archetype: runtime_design_spec
@@ -27,8 +27,8 @@ related:
 
 ## Purpose
 
-> **Status: target-state design, not implemented.** Nothing here is current behavior. The
-> live contract is `context_routing.yaml`, which marks `resume_same_scope` and its fast path
+> **Session-state design remains unimplemented.** The live contract is
+> `context_routing.yaml`, which marks `resume_same_scope` and its fast path
 > unreachable until `fw_20260315_01` lands session state; agents apply `fresh_bootstrap`.
 > `work.md` carries no fast-path text.
 
@@ -116,8 +116,22 @@ SHA-256 in each packet and the applier rejects routing drift before staging.
 The block contains the repository-contained `packet_root` and positive integer
 limits for repositories, roots, files, bytes searched, and elapsed seconds.
 The builder records observed values and parks a packet when a limit is exceeded.
-A code default is permitted only for isolated test fixtures that do not provide
-`context_routing.yaml`; a governed repository must carry the config explicitly.
+
+Routing resolution is target-local first. If the target repository contains
+`00_Admin/configs/context_routing.yaml`, use that file as its override. If the
+path exists but is invalid or is a reparse point, stop; do not fall back. If
+the target path is absent, use the canonical `00_Admin/configs/context_routing.yaml`
+beside the shared ai_ops packet scripts. If neither file exists, a governed
+packet fails; built-in defaults remain available only to isolated fixtures
+that explicitly allow them.
+
+The packet's `routing_contract` records `source`, source-relative `path`,
+contract `version`, file `sha256`, parsed `limits`, and target-relative
+`packet_root`. `source` is `context_routing` for a target-local override and
+`ai_ops_context_routing` for the shared fallback. The applier resolves the
+source again and requires exact contract equality before staging. Thus local
+policy remains authoritative, while repositories without a local override use
+the same versioned shared limits without copying the file.
 
 ---
 

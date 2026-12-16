@@ -409,8 +409,83 @@ def run_vs036_reparse_fixture(mod) -> bool | None:
             mod.__file__ = original_file
 
 
+def check_repository_map_index_contract(mod) -> None:
+    """The versioned map follows the index, regardless of working-tree noise."""
+    generator_path = os.path.join(HERE, "..", "generate_repo_structure.py")
+    spec = importlib.util.spec_from_file_location("map_generator_under_test", generator_path)
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    from pathlib import Path
+    from unittest.mock import patch
+
+    clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    with patch.dict(os.environ, clean_env, clear=True), tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-C", directory, *args], check=True, capture_output=True)
+
+        git("init", "-q")
+        (root / "tracked.txt").write_text("tracked", encoding="utf-8")
+        git("add", "tracked.txt")
+        (root / "untracked.txt").write_text("untracked", encoding="utf-8")
+        (root / "tracked.txt").unlink()
+        tree = generator.build_tree(root)
+        check(
+            "VS016 map uses the index and ignores untracked files and unstaged deletions",
+            tree == mod.build_repo_tree(directory) and "tracked.txt" in tree and "untracked.txt" not in tree,
+        )
+        (root / "repo_structure.txt").write_text(tree, encoding="utf-8")
+        git("add", "repo_structure.txt")
+        tree = generator.build_tree(root)
+        (root / "repo_structure.txt").write_text(tree, encoding="utf-8")
+        git("add", "repo_structure.txt")
+        (root / "repo_structure.txt").write_text("local edits", encoding="utf-8")
+        errors: list[str] = []
+        mod.check_repo_structure_consistency(directory, [str(root / "repo_structure.txt")], errors)
+        check("VS016 validates the indexed map while preserving local edits", not errors)
+        git("add", "repo_structure.txt")
+        errors = []
+        mod.check_repo_structure_consistency(directory, [str(root / "repo_structure.txt")], errors)
+        check("VS016 rejects a stale indexed map", bool(errors))
+        (root / "repo_structure.txt").write_text(tree, encoding="utf-8")
+        git("add", "repo_structure.txt")
+        (root / "repo_structure.txt").write_text("local edits", encoding="utf-8")
+        check(
+            "map generator preserves local edits when indexed map is current",
+            generator.preserve_local_map(root, tree)
+            and (root / "repo_structure.txt").read_text(encoding="utf-8") == "local edits",
+        )
+        try:
+            generator.preserve_local_map(root, tree + "\n+-- new")
+        except RuntimeError:
+            rejected_stale_map = True
+        else:
+            rejected_stale_map = False
+        check("map generator rejects a stale index without overwriting local edits", rejected_stale_map)
+        git("rm", "-f", "--cached", "repo_structure.txt")
+        try:
+            generator.preserve_local_map(root, tree)
+        except RuntimeError:
+            rejected_untracked_map = True
+        else:
+            rejected_untracked_map = False
+        check("map generator preserves an untracked map after staged deletion", rejected_untracked_map)
+        (root / "repo_structure.txt").unlink()
+
+        (root / "added.txt").write_text("added", encoding="utf-8")
+        git("add", "added.txt")
+        git("rm", "--cached", "tracked.txt")
+        tree = generator.build_tree(root)
+        check(
+            "VS016 map reflects staged additions and deletions",
+            tree == mod.build_repo_tree(directory) and "added.txt" in tree and "tracked.txt" not in tree,
+        )
+
+
 def main() -> int:
     mod = load()
+    check_repository_map_index_contract(mod)
 
     # 1. status enum (VS003)
     for good in ["planned", "stub", "active", "completed", "deprecated"]:

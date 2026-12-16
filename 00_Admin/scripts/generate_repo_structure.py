@@ -45,62 +45,24 @@ def resolve_git_root(script_dir: Path) -> Path:
 
 
 def list_tracked_files(root: Path) -> List[str]:
-    tracked = subprocess.run(
-        ["git", "-c", "core.quotepath=false", "-C", str(root), "ls-files"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    untracked = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            str(root),
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    deleted = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            str(root),
-            "ls-files",
-            "--deleted",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if tracked.returncode != 0 or untracked.returncode != 0 or deleted.returncode != 0:
-        return []
-    deleted_paths = {
-        line.strip()
-        for line in deleted.stdout.splitlines()
-        if line.strip()
-    }
-    return sorted(
-        {
-            line.strip()
-            for line in tracked.stdout.splitlines() + untracked.stdout.splitlines()
-            if line.strip() and line.strip() not in deleted_paths
-        }
-    )
+    """Return the Git index inventory for the versioned repository map.
 
+    Untracked files and unstaged deletions do not change the committed tree.
+    Staged additions and deletions are already reflected in the index.
+    """
+    result = subprocess.run(
+        ["git", "-c", "core.quotepath=false", "-C", str(root), "ls-files", "--cached", "-z"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
+    )
+    if result.returncode != 0:
+        if (Path(root) / ".git").exists():
+            raise RuntimeError("Cannot read Git index for repository map")
+        return []
+    return sorted(set(path for path in result.stdout.split("\0") if path))
 
 def _should_exclude(parts: List[str]) -> bool:
     return any(part in EXCLUDES for part in parts)
@@ -175,9 +137,37 @@ def build_tree_from_filesystem(root: Path) -> str:
 
 def build_tree(root: Path) -> str:
     tracked = list_tracked_files(root)
-    if tracked:
+    if tracked or (root / ".git").exists():
         return build_tree_from_paths(tracked)
     return build_tree_from_filesystem(root)
+
+
+def preserve_local_map(root: Path, generated: str) -> bool:
+    """Keep another user's local map edits when the indexed map is already current."""
+    if (root / "repo_structure.txt").exists():
+        tracked = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", "repo_structure.txt"],
+            capture_output=True, check=False,
+        )
+        if tracked.returncode != 0:
+            raise RuntimeError("Local repository map is untracked; preserving local file")
+    diff = subprocess.run(
+        ["git", "-C", str(root), "diff", "--quiet", "--no-ext-diff", "--", "repo_structure.txt"],
+        capture_output=True, check=False,
+    )
+    if diff.returncode == 0:
+        return False
+    if diff.returncode != 1:
+        raise RuntimeError("Cannot check local repository map status")
+    indexed = subprocess.run(
+        ["git", "-C", str(root), "show", ":repo_structure.txt"],
+        capture_output=True, check=False,
+    )
+    if indexed.returncode != 0:
+        raise RuntimeError("Cannot read indexed repository map; preserving local file")
+    if indexed.stdout.decode("utf-8").splitlines() != generated.splitlines():
+        raise RuntimeError("Indexed repository map is stale; preserving local file")
+    return True
 
 
 def write_text(path: Path, content: str) -> None:
@@ -264,11 +254,28 @@ def main() -> int:
         print(f"[DRY RUN] would write {target_reference}")
         return 0
 
-    write_text(target_main, tree)
-    write_text(target_reference, tree)
+    try:
+        preserve_main = preserve_local_map(repo_root, tree)
+    except RuntimeError as exc:
+        print(f"[ERR] {exc}")
+        return 1
 
-    print(f"[OK] wrote {target_main}")
-    print(f"[OK] wrote {target_reference}")
+    if preserve_main:
+        print(f"[OK] preserved locally modified {target_main}; indexed map is current")
+    else:
+        write_text(target_main, tree)
+        print(f"[OK] wrote {target_main}")
+
+    if preserve_main and resolved_reference == target_main.resolve():
+        print("[SKIP] reference resolves to the preserved local map")
+    elif preserve_main and not args.reference_path and target_reference.exists():
+        if target_reference.read_text(encoding="utf-8").splitlines() == tree.splitlines():
+            print(f"[OK] reference is current: {target_reference}")
+        else:
+            print(f"[WARN] preserved differing local reference; refresh after local edits: {target_reference}")
+    else:
+        write_text(target_reference, tree)
+        print(f"[OK] wrote {target_reference}")
     return 0
 
 

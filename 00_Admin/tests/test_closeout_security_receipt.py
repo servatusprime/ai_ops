@@ -125,6 +125,37 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
         self.assertIsNone(PREPASS.REVIEW_COST_VISIBILITY_THRESHOLD)
         self.assertIsNone(PREPASS.review_cost_warning(10_000_000))
 
+    def test_changed_t2_requires_full_content_review(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            original = b"original reviewed content"
+            prior = {
+                "path": "policy.md", "sha256": hashlib.sha256(original).hexdigest(),
+                "mode": "100644", "file_kind": "text", "prepass_status": "clean",
+                "review_basis": "full_content", "coverage": "fully_reviewed", "disposition": "pass",
+                "review_method": "full-file-plus-diff", "reviewer": "Primary", "source_bytes": len(original),
+            }
+            baseline = repo / "baseline.yaml"
+            baseline.write_text(yaml.safe_dump({"receipt_version": "0.2.0", "rows": [prior]}), encoding="utf-8")
+            receipt = {
+                "baseline_receipt": "baseline.yaml",
+                "baseline_receipt_sha256": hashlib.sha256(baseline.read_bytes()).hexdigest(),
+            }
+            row = {**prior, "tier": "T2", "sha256": "b" * 64, "review_basis": "delta_with_baseline"}
+            with (
+                mock.patch.object(VALIDATOR, "validate_baseline_receipt_integrity"),
+                mock.patch.object(VALIDATOR, "head_path_exists", return_value=True),
+                mock.patch.object(VALIDATOR, "git_bytes", return_value=original),
+            ):
+                with self.assertRaisesRegex(SystemExit, "changed T2 file requires full_content review"):
+                    VALIDATOR.validate_delta_baseline(
+                        repo, receipt, row, "staged", config={}, require_attestation=False
+                    )
+                row["tier"] = "T1"
+                self.assertEqual(prior, VALIDATOR.validate_delta_baseline(
+                    repo, receipt, row, "staged", config={}, require_attestation=False
+                ))
+
     def test_changed_text_can_reuse_full_baseline_for_bounded_delta(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)

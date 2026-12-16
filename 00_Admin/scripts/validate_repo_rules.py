@@ -445,58 +445,24 @@ def filter_machine_local_artifacts(paths: List[str], repo_root: str) -> List[str
 
 
 def list_tracked_files(root: str) -> List[str]:
-    tracked = subprocess.run(
-        ["git", "-c", "core.quotepath=false", "-C", root, "ls-files"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    untracked = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            root,
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    deleted = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            root,
-            "ls-files",
-            "--deleted",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if tracked.returncode != 0 or untracked.returncode != 0 or deleted.returncode != 0:
-        return []
-    deleted_paths = {line.strip() for line in deleted.stdout.splitlines() if line.strip()}
-    return sorted(
-        {
-            line.strip()
-            for line in tracked.stdout.splitlines() + untracked.stdout.splitlines()
-            if line.strip() and line.strip() not in deleted_paths
-        }
-    )
+    """Return the Git index inventory for the versioned repository map.
 
+    Untracked files and unstaged deletions do not change the committed tree.
+    Staged additions and deletions are already reflected in the index.
+    """
+    result = subprocess.run(
+        ["git", "-c", "core.quotepath=false", "-C", str(root), "ls-files", "--cached", "-z"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
+    )
+    if result.returncode != 0:
+        if (Path(root) / ".git").exists():
+            raise RuntimeError("Cannot read Git index for repository map")
+        return []
+    return sorted(set(path for path in result.stdout.split("\0") if path))
 
 def _should_exclude_repo_path(parts: List[str]) -> bool:
     excludes = {
@@ -555,7 +521,7 @@ def build_repo_tree_from_paths(paths: List[str]) -> str:
 
 def build_repo_tree(root: str) -> str:
     tracked = list_tracked_files(root)
-    if tracked:
+    if tracked or (Path(root) / ".git").exists():
         return build_repo_tree_from_paths(tracked)
 
     excludes = {
@@ -679,7 +645,18 @@ def check_repo_structure_consistency(structure_root: str, map_paths: List[str], 
         if not os.path.exists(path):
             errors.append(f"VS016: map file missing {path}")
             continue
-        actual = read_text(path).replace("\r\n", "\n")
+        canonical = Path(structure_root).resolve() / "repo_structure.txt"
+        if Path(path).resolve() == canonical and (Path(structure_root) / ".git").exists():
+            indexed = subprocess.run(
+                ["git", "-C", structure_root, "show", ":repo_structure.txt"],
+                capture_output=True, check=False,
+            )
+            if indexed.returncode != 0:
+                errors.append(f"VS016: cannot read indexed repo structure map: {path}")
+                continue
+            actual = indexed.stdout.decode("utf-8").replace("\r\n", "\n")
+        else:
+            actual = read_text(path).replace("\r\n", "\n")
         if actual != expected:
             errors.append(f"VS016: repo structure map out of date: {path}")
 
