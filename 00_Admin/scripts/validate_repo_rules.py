@@ -2256,7 +2256,7 @@ def _matches_baseline(relative_path: str, patterns: List[str]) -> bool:
 
 def _has_workbook(folder: str, workbook_glob: str) -> bool:
     for root, dirs, files in os.walk(folder):
-        dirs[:] = [name for name in dirs if not is_reparse(os.path.join(root, name))]
+        dirs[:] = [name for name in dirs if not _is_reparse_point(os.path.join(root, name))]
         if any(fnmatch.fnmatch(name, workbook_glob) for name in files):
             return True
     return False
@@ -2288,7 +2288,7 @@ def check_workbook_presence(
     for pattern in container_globs:
         for folder in sorted(glob.glob(os.path.join(repo_root, pattern))):
             relative = os.path.relpath(folder, repo_root).replace("\\", "/")
-            if relative in seen or not os.path.isdir(folder) or is_reparse(folder):
+            if relative in seen or not os.path.isdir(folder) or _is_reparse_point(folder):
                 continue
             seen.add(relative)
             if _matches_baseline(relative, baseline_exclude):
@@ -2312,7 +2312,7 @@ def check_workbook_presence(
         for readme in sorted(glob.glob(os.path.join(repo_root, pattern), recursive=True)):
             folder = os.path.dirname(readme)
             relative = os.path.relpath(folder, repo_root).replace("\\", "/")
-            if relative in seen or is_reparse(folder) or _matches_baseline(relative, baseline_exclude):
+            if relative in seen or _is_reparse_point(folder) or _matches_baseline(relative, baseline_exclude):
                 continue
             seen.add(relative)
             _, level = _declared_authority_level(read_text(readme))
@@ -2352,7 +2352,7 @@ def check_bundle_file_budget(
     for pattern in bundle_globs:
         for folder in sorted(glob.glob(os.path.join(repo_root, pattern))):
             relative = os.path.relpath(folder, repo_root).replace("\\", "/")
-            if relative in seen or not os.path.isdir(folder) or is_reparse(folder):
+            if relative in seen or not os.path.isdir(folder) or _is_reparse_point(folder):
                 continue
             seen.add(relative)
             if _matches_baseline(relative, baseline_exclude):
@@ -2365,7 +2365,10 @@ def check_bundle_file_budget(
                     budget = value
             count = 0
             for root, dirs, files in os.walk(folder):
-                dirs[:] = [name for name in dirs if name != "__pycache__" and not is_reparse(os.path.join(root, name))]
+                dirs[:] = [
+                    name for name in dirs
+                    if name != "__pycache__" and not _is_reparse_point(os.path.join(root, name))
+                ]
                 count += len(files)
             if count > budget:
                 record_issue(
