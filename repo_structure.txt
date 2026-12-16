@@ -215,6 +215,8 @@
 |   |   |-- generate_workflow_exports.py
 |   |   |-- hooks/
 |   |   |   |-- guard_workspace_writes.py
+|   |   |   |-- install_closeout_security_launcher.py
+|   |   |   |-- trusted_closeout_security_launcher.py
 |   |   |   +-- validate_closeout_security_head.py
 |   |   |-- lint.ps1
 |   |   |-- op_validate_config.py
@@ -305,6 +307,8 @@
 |   |   |-- test_closeout_packet_pruning.py
 |   |   |-- test_closeout_scope.py
 |   |   |-- test_closeout_security_head.py
+|   |   |-- test_closeout_security_launcher.py
+|   |   |-- test_closeout_security_prepass.py
 |   |   |-- test_closeout_security_receipt.py
 |   |   |-- test_emit_work_route_metadata.py
 |   |   |-- test_future_work_completion.py

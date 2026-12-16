@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,9 +29,41 @@ def load(name: str, relative: str):
 PREPASS = load("closeout_security_prepass", "00_Admin/scripts/closeout_security_prepass.py")
 VALIDATOR = load("validate_closeout_security_receipt", "00_Admin/scripts/validate_closeout_security_receipt.py")
 EMITTER = load("emit_closeout_security_snapshot", "00_Admin/scripts/emit_closeout_security_snapshot.py")
+RECORDER = load("record_closeout_security_review", "00_Admin/scripts/record_closeout_security_review.py")
 
 
 class CloseoutSecurityReceiptTests(unittest.TestCase):
+    def _head_hook_repo(self, root: Path) -> tuple[Path, dict[str, str]]:
+        repo = root / "repo"
+        repo.mkdir()
+        for relative in (
+            "00_Admin/configs/closeout_security_tiers.yaml",
+            "00_Admin/scripts/validate_closeout_security_receipt.py",
+            "00_Admin/scripts/target_paths.py",
+            "00_Admin/scripts/hooks/validate_closeout_security_head.py",
+        ):
+            destination = repo / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, destination)
+        env = os.environ.copy()
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_GLOBAL"] = str(root / "empty.gitconfig")
+        for args in (
+            ("init", "--quiet"),
+            ("config", "user.name", "Closeout Receipt Tests"),
+            ("config", "user.email", "tests@example.invalid"),
+            ("add", "."),
+            ("commit", "--quiet", "-m", "trusted hook baseline"),
+        ):
+            subprocess.run(
+                ["git", "-C", str(repo), *args],
+                env=env,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        return repo, env
+
     def setUp(self) -> None:
         self.config = {
             "version": "0.1.0",
@@ -48,6 +81,22 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
         value.pop("receipt_sha256", None)
         value["receipt_sha256"] = hashlib.sha256(VALIDATOR.canonical_receipt(value)).hexdigest()
         path.write_text(yaml.safe_dump(value, sort_keys=False), encoding="utf-8")
+
+    def test_baseline_attestation_is_not_reused_after_tier_changes(self) -> None:
+        old = {
+            "mode": "100644",
+            "file_kind": "text",
+            "prepass_status": "clean",
+            "review_basis": "full_content",
+            "coverage": "fully_reviewed",
+            "disposition": "pass",
+            "review_method": "full-file-plus-diff",
+            "reviewer": "Reviewer A",
+            "tier": "T0",
+        }
+        self.assertTrue(PREPASS.eligible_baseline_row(old, {**old}))
+        self.assertFalse(PREPASS.eligible_baseline_row(old, {**old, "tier": "T1"}))
+        self.assertFalse(PREPASS.eligible_baseline_row(old, {**old, "tier": "T2"}))
 
     def test_forced_t2_and_t0_routing(self) -> None:
         self.assertEqual("T2", PREPASS.tier_for("AGENTS.md", self.config))
@@ -98,6 +147,33 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
             PREPASS.enforce_total_review_budget([1], {**self.config, "packet": {"max_total_review_tokens": True}})
         with self.assertRaises(SystemExit):
             VALIDATOR.enforce_total_review_budget([1], {**self.config, "packet": {"max_total_review_tokens": "100"}})
+
+    def test_large_aggregate_remains_bounded_per_packet(self) -> None:
+        packets = [20_000] * 11
+        config = {**self.config, "packet": {"max_total_review_tokens": None}}
+        self.assertEqual(220_000, PREPASS.enforce_total_review_budget(packets, config))
+        VALIDATOR.enforce_total_review_budget(packets, config)
+        for count in packets:
+            VALIDATOR.enforce_packet_group_limits("batch", 1, [count], 20_000, None, "0.2.0")
+        with self.assertRaisesRegex(SystemExit, "packet token cap exceeded"):
+            VALIDATOR.enforce_packet_group_limits("batch", 1, [20_001], 20_000, None, "0.2.0")
+
+    def test_validator_requires_one_packet_per_v02_batch_when_session_budget_is_null(self) -> None:
+        VALIDATOR.enforce_packet_group_limits("batch-1", 1, [20], 20000, None, "0.2.0")
+        with self.assertRaisesRegex(SystemExit, "exactly one packet per review batch"):
+            VALIDATOR.enforce_packet_group_limits("batch-1", 2, [20, 30], 20000, None, "0.2.0")
+        # Legacy receipts have no batch grouping contract; the new rule is version-scoped.
+        VALIDATOR.enforce_packet_group_limits("legacy", 2, [20, 30], 20000, None, "0.1.0")
+
+    def test_delta_size_cap_counts_utf8_bytes_and_allows_the_boundary(self) -> None:
+        VALIDATOR.enforce_delta_size("notes.md", "éé", 4)
+        with self.assertRaisesRegex(SystemExit, "delta exceeds delta_max_bytes"):
+            VALIDATOR.enforce_delta_size("notes.md", "éé", 3)
+
+    def test_delta_policy_requires_positive_limits(self) -> None:
+        PREPASS.validate_delta_policy({"packet": {"delta_context_lines": 1, "delta_max_bytes": 1}})
+        with self.assertRaisesRegex(SystemExit, "delta_max_bytes"):
+            PREPASS.validate_delta_policy({"packet": {"delta_max_bytes": 0}})
 
     def test_null_session_budget_batches_each_packet_without_dropping_scope(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -156,6 +232,82 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
                     repo, receipt, row, "staged", config={}, require_attestation=False
                 ))
 
+    def test_gate_rejects_forged_changed_t2_delta_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            policy = repo / "00_Admin/configs/closeout_security_tiers.yaml"
+            policy.parent.mkdir(parents=True)
+            policy.write_bytes((ROOT / "00_Admin/configs/closeout_security_tiers.yaml").read_bytes())
+            source = policy.parent / "fixture.txt"
+            source.write_text("value = 1\n" + ("stable line\n" * 2200), encoding="utf-8")
+            for command in (
+                ["git", "init", "--quiet"],
+                ["git", "config", "user.email", "test@example.invalid"],
+                ["git", "config", "user.name", "Closeout Test"],
+                ["git", "add", "."],
+                ["git", "commit", "--quiet", "-m", "fixture"],
+            ):
+                subprocess.run(command, cwd=repo, check=True)
+            evidence = repo / ".ai_ops/local/closeout_security"
+            evidence.mkdir(parents=True)
+            path = source.relative_to(repo).as_posix()
+            baseline = evidence / "baseline.yaml"
+            prepass = ROOT / "00_Admin/scripts/closeout_security_prepass.py"
+            validator = ROOT / "00_Admin/scripts/validate_closeout_security_receipt.py"
+
+            def generate(target: Path, mode: str) -> None:
+                result = subprocess.run(
+                    [sys.executable, str(prepass), "--repo-root", str(repo), "--source", mode,
+                     "--receipt-path", str(target), "--packet-path", str(target.with_suffix(".md")), path],
+                    cwd=repo, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+
+            def save_receipt(target: Path, data: dict) -> None:
+                data.pop("receipt_sha256", None)
+                data["receipt_sha256"] = hashlib.sha256(
+                    yaml.safe_dump(data, sort_keys=True).encode("utf-8")
+                ).hexdigest()
+                target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+            generate(baseline, "head")
+            prior = yaml.safe_load(baseline.read_text(encoding="utf-8"))
+            row = prior["rows"][0]
+            row.update(
+                coverage="fully_reviewed", disposition="pass", reviewer="Primary",
+                reviewer_model="maximum", reviewer_runtime="fixture", review_method="full-file-plus-diff",
+                independent_pass=True, independent_reviewer="Independent",
+            )
+            snapshot = evidence / "snapshot.yaml"
+            snapshot.write_text(yaml.safe_dump({
+                "snapshot_version": "1.0.0", "repo_root": str(repo.resolve()),
+                "base_head": prior["base_head"], "scope_lock_sha256": prior["scope_lock_sha256"],
+                "independent_reviewer": "Independent",
+                "rows": [{"path": path, "sha256": row["sha256"], "mode": row["mode"],
+                          "reviewer": "Independent", "disposition": "pass"}],
+            }, sort_keys=False), encoding="utf-8")
+            row["independent_evidence"] = (
+                f"snapshot={snapshot.relative_to(repo).as_posix()}; "
+                f"evidence_sha256={hashlib.sha256(snapshot.read_bytes()).hexdigest()}"
+            )
+            save_receipt(baseline, prior)
+            source.write_text(source.read_text(encoding="utf-8").replace("value = 1", "value = 2"), encoding="utf-8")
+            subprocess.run(["git", "add", "--", path], cwd=repo, check=True)
+            current = evidence / "forged.yaml"
+            generate(current, "staged")
+            forged = yaml.safe_load(current.read_text(encoding="utf-8"))
+            forged["baseline_receipt"] = baseline.relative_to(repo).as_posix()
+            forged["baseline_receipt_sha256"] = hashlib.sha256(baseline.read_bytes()).hexdigest()
+            forged["rows"][0]["review_basis"] = "delta_with_baseline"
+            save_receipt(current, forged)
+            result = subprocess.run(
+                [sys.executable, str(validator), "--repo-root", str(repo), "--receipt", str(current),
+                 "--gate", "--staged"],
+                cwd=repo, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("changed T2 file requires full_content review", result.stderr)
+
     def test_changed_text_can_reuse_full_baseline_for_bounded_delta(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)
@@ -204,10 +356,83 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
                 repo=repo,
                 source="staged",
                 config={"packet": {"delta_reuse_min_bytes": 20, "delta_context_lines": 10, "delta_max_bytes": 20000}},
+                allow_independent_reuse=True,
             )
             self.assertEqual("delta_with_baseline", row["review_basis"])
             self.assertEqual("pending", row["review_method"])
             self.assertIn("value = 2", row["_packet_content"])
+
+    def test_changed_scope_resets_independent_t2_attestation(self) -> None:
+        old = {
+            "path": "00_Admin/scripts/example.py",
+            "sha256": "a" * 64,
+            "mode": "100644",
+            "tier": "T2",
+            "file_kind": "text",
+            "prepass_status": "clean",
+            "review_basis": "full_content",
+            "coverage": "fully_reviewed",
+            "reviewer": "Primary Reviewer",
+            "review_method": "full-file-plus-diff",
+            "independent_pass": True,
+            "independent_reviewer": "Independent Reviewer",
+            "independent_evidence": "snapshot.yaml@" + "b" * 64,
+            "disposition": "pass",
+            "finding_refs": [],
+            "coverage_notes": "source_bytes=20; review_basis=full_content",
+        }
+        row = {**old, "source_bytes": 20}
+
+        PREPASS.preserve_attestation(
+            row,
+            old,
+            baseline_ref=None,
+            baseline_sha256=None,
+            repo=Path("."),
+            source="staged",
+            config={},
+            allow_independent_reuse=False,
+        )
+
+        self.assertEqual("fully_reviewed", row["coverage"])
+        self.assertFalse(row["independent_pass"])
+        self.assertEqual("pending", row["independent_reviewer"])
+        self.assertEqual("pending", row["independent_evidence"])
+
+    def test_unchanged_scope_can_reuse_independent_t2_attestation(self) -> None:
+        old = {
+            "path": "00_Admin/scripts/example.py",
+            "sha256": "a" * 64,
+            "mode": "100644",
+            "tier": "T2",
+            "file_kind": "text",
+            "prepass_status": "clean",
+            "review_basis": "full_content",
+            "coverage": "fully_reviewed",
+            "reviewer": "Primary Reviewer",
+            "review_method": "full-file-plus-diff",
+            "independent_pass": True,
+            "independent_reviewer": "Independent Reviewer",
+            "independent_evidence": "snapshot.yaml@" + "b" * 64,
+            "disposition": "pass",
+            "finding_refs": [],
+            "coverage_notes": "source_bytes=20; review_basis=full_content",
+        }
+        row = {**old, "source_bytes": 20}
+
+        PREPASS.preserve_attestation(
+            row,
+            old,
+            baseline_ref=None,
+            baseline_sha256=None,
+            repo=Path("."),
+            source="staged",
+            config={},
+            allow_independent_reuse=True,
+        )
+
+        self.assertTrue(row["independent_pass"])
+        self.assertEqual("Independent Reviewer", row["independent_reviewer"])
 
     def test_incomplete_receipt_is_not_promoted_to_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -788,7 +1013,7 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
             self.assertEqual("H", records[long_paths[-1]])
 
     def test_prepass_budget_failure_writes_no_receipt_or_packet(self) -> None:
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             (repo / "00_Admin/configs").mkdir(parents=True)
             config = {
@@ -891,6 +1116,111 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit):
                 VALIDATOR.validate_review_approval(invalid, scope)
+
+    def test_candidate_disposition_binds_file_scope_and_owner_evidence(self) -> None:
+        scope = "a" * 64
+        candidate = {
+            "path": "src/candidate.py",
+            "sha256": "b" * 64,
+            "prepass_status": "candidate",
+            "finding_refs": ["shell-true"],
+            "coverage_notes": "candidate_resolution=waived",
+        }
+        disposition = {
+            "path": candidate["path"],
+            "sha256": candidate["sha256"],
+            "resolution": "waived",
+            "rationale": "Reviewed helper intentionally invokes this fixed local command.",
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            evidence_path = repo / "candidate_approval.yaml"
+
+            def make_approval(items: list[dict]) -> dict:
+                evidence = {
+                    "candidate_approval_version": "1.0.0",
+                    "scope_lock_sha256": scope,
+                    "decision": "approve",
+                    "approved_by": "requestor",
+                    "approved_at": "2026-12-12T12:00:00Z",
+                    "candidate_dispositions": items,
+                }
+                encoded = yaml.safe_dump(evidence, sort_keys=False).encode("utf-8")
+                evidence_path.write_bytes(encoded)
+                return {
+                    "scope_lock_sha256": scope,
+                    "decision": "approve",
+                    "approved_by": "requestor",
+                    "approved_at": "2026-12-12T12:00:00Z",
+                    "evidence_ref": f"candidate_approval.yaml@{hashlib.sha256(encoded).hexdigest()}",
+                    "candidate_dispositions": items,
+                }
+
+            approval = make_approval([disposition])
+            VALIDATOR.validate_review_approval(approval, scope)
+            VALIDATOR.validate_candidate_approval_evidence(
+                repo, approval, scope, [candidate], [candidate]
+            )
+
+            wrong_digest = {**disposition, "sha256": "c" * 64}
+            with self.assertRaises(SystemExit):
+                VALIDATOR.validate_candidate_approval_evidence(
+                    repo, make_approval([wrong_digest]), scope, [candidate], [candidate]
+                )
+
+            wrong_scope = {**approval, "scope_lock_sha256": "d" * 64}
+            with self.assertRaises(SystemExit):
+                VALIDATOR.validate_candidate_approval_evidence(
+                    repo, wrong_scope, scope, [candidate], [candidate]
+                )
+
+            wrong_ref = {**approval, "evidence_ref": "candidate_approval.yaml@" + "0" * 64}
+            with self.assertRaises(SystemExit):
+                VALIDATOR.validate_candidate_approval_evidence(
+                    repo, wrong_ref, scope, [candidate], [candidate]
+                )
+
+            with self.assertRaises(SystemExit):
+                VALIDATOR.validate_candidate_approval_evidence(
+                    repo, approval, scope, [candidate], [candidate, {"path": "candidate_approval.yaml"}]
+                )
+
+    def test_reviewer_recorder_attaches_hashed_candidate_approval(self) -> None:
+        scope = "e" * 64
+        candidate = {
+            "path": "src/candidate.py",
+            "sha256": "f" * 64,
+            "prepass_status": "candidate",
+            "finding_refs": ["shell-true"],
+            "coverage_notes": "candidate_resolution=accepted",
+        }
+        dispositions = [{
+            "path": candidate["path"],
+            "sha256": candidate["sha256"],
+            "resolution": "accepted",
+            "rationale": "The fixed local invocation is approved for this exact change.",
+        }]
+        approval_evidence = {
+            "candidate_approval_version": "1.0.0",
+            "scope_lock_sha256": scope,
+            "decision": "approve",
+            "approved_by": "requestor",
+            "approved_at": "2026-12-12T12:00:00Z",
+            "candidate_dispositions": dispositions,
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            evidence_path = repo / "candidate_approval.yaml"
+            evidence_path.write_text(yaml.safe_dump(approval_evidence, sort_keys=False), encoding="utf-8")
+            receipt = {"scope_lock_sha256": scope, "rows": [candidate]}
+            evidence_ref = RECORDER.attach_candidate_approval(repo, receipt, evidence_path)
+
+            self.assertTrue(evidence_ref.startswith("candidate_approval.yaml@"))
+            self.assertEqual(evidence_ref, receipt["review_approval"]["evidence_ref"])
+            VALIDATOR.validate_candidate_approval_evidence(
+                repo, receipt["review_approval"], scope, [candidate], [candidate]
+            )
 
     def test_v2_shape_requires_batch_and_deletion_attestation_fields(self) -> None:
         receipt = {
@@ -1234,23 +1564,25 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
         self.assertEqual(content, sections[0]["content"])
 
     def test_head_hook_rejects_trailer_when_receipt_is_missing(self) -> None:
-        hook = ROOT / "00_Admin/scripts/hooks/validate_closeout_security_head.py"
+        hook_rel = "00_Admin/scripts/hooks/validate_closeout_security_head.py"
         with tempfile.TemporaryDirectory() as directory:
+            repo, env = self._head_hook_repo(Path(directory))
             message = Path(directory) / "commit-message.txt"
             message.write_text("test\n\nCloseout-Security: pass x y\n", encoding="utf-8")
-            receipt = ROOT / ".ai_ops/local/closeout_security/does-not-exist.yaml"
+            receipt = repo / ".ai_ops/local/closeout_security/does-not-exist.yaml"
             result = subprocess.run(
                 [
                     sys.executable,
-                    str(hook),
+                    str(repo / hook_rel),
                     "--repo-root",
-                    str(ROOT),
+                    str(repo),
                     "--receipt",
                     str(receipt),
                     "--staged",
                     "--commit-msg-file",
                     str(message),
                 ],
+                env=env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -1259,23 +1591,24 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
         self.assertIn("receipt is missing", result.stderr)
 
     def test_head_hook_leaves_manual_first_landing_without_trailer_alone(self) -> None:
-        hook = ROOT / "00_Admin/scripts/hooks/validate_closeout_security_head.py"
-        receipt = ROOT / ".ai_ops/local/closeout_security/first_landing_only.yaml"
+        hook_rel = "00_Admin/scripts/hooks/validate_closeout_security_head.py"
         with tempfile.TemporaryDirectory() as temp_dir:
+            repo, env = self._head_hook_repo(Path(temp_dir))
             isolated_index = Path(temp_dir) / "index"
-            hook_env = {**os.environ, "GIT_INDEX_FILE": str(isolated_index)}
+            hook_env = {**env, "GIT_INDEX_FILE": str(isolated_index)}
             subprocess.run(
-                ["git", "-C", str(ROOT), "read-tree", "HEAD"],
+                ["git", "-C", str(repo), "read-tree", "HEAD"],
                 env=hook_env,
                 check=True,
                 capture_output=True,
                 text=True,
             )
+            receipt = repo / ".ai_ops/local/closeout_security/first_landing_only.yaml"
             result = subprocess.run(
                 [
                     sys.executable,
-                    str(hook),
-                    "--repo-root", str(ROOT),
+                    str(repo / hook_rel),
+                    "--repo-root", str(repo),
                     "--receipt", str(receipt),
                     "--staged",
                 ],
