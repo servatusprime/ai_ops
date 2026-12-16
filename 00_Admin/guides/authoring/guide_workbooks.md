@@ -1,9 +1,9 @@
 ---
 title: Guide: AI Workbooks
-version: 1.11.5
+version: 1.11.6
 status: active
 license: Apache-2.0
-last_updated: 2026-12-13
+last_updated: 2026-12-16
 owner: ai_ops
 related:
 - ./guide_markdown_authoring.md
@@ -92,8 +92,10 @@ fires.
 
 ### VS035 R-6 forward_handoff
 
-Use the R-6 allowance only for uniquely listed, exact open task labels handed to
-the workbook identified by its own id, with a nonempty rationale. It does not
+Ordinary active workbooks may contain open tasks. Completed workbooks require
+all tasks checked or an exact R-6 allowance for each unexplained open task.
+When declared, the allowance uses uniquely listed, exact open task labels
+for the workbook identified by its own id, with a nonempty rationale. It does not
 complete the receiving work or grant execution or acceptance authority. Do not
 combine it with active_gate; the canonical rules and limits are in
 spec_workbook_structure.md.
@@ -537,10 +539,12 @@ Trigger: a first run surfaces follow-on ideas. Keep the log in the workbook's Ex
 A Workbundle is a transient folder that groups a workbook with any companion artifacts required for execution.
 
 - Folder pattern: `wb_<workbook_id>_<YYYY-MM-DD>/`.
-- If a Workprogram exists, place workbundles under
-  `90_Sandbox/ai_workbooks/work_program_<program_id>/work_packets/`.
-- If no Workprogram exists, place workbundles under
-  `90_Sandbox/ai_workbooks/wb_<workbook_id>_<YYYY-MM-DD>/`.
+- Place a program-owned, sequence-governed workbundle as a direct child of
+  `90_Sandbox/ai_workbooks/work_program_<program_id>/`; do not add an
+  intermediate container directory.
+- Keep standalone or operational workbundles at
+  `90_Sandbox/ai_workbooks/wb_<workbook_id>_<YYYY-MM-DD>/` when they have
+  independent sequencing and status, even if a Workprogram exists.
 - The workbook file MAY live in the workbundle or be referenced from the workbundle README.
 - Companion artifacts are allowed only when execution needs supporting material (notes, draft guides, comparisons,
   scratch analyses).
@@ -1082,8 +1086,9 @@ finding into an explicit disposition:
 
 **Disposition values:**
 
-- `patch_now` — in-scope, actionable in the current execution lane; block closeout
-  until resolved.
+- `patch_now` — in-scope, actionable in the current execution lane. Defect and
+  governance findings block when required by the review gate. Correct records
+  once without reopening substantive review unless the gate or claim changes.
 - `proposal_seed` — good idea but not yet authorized; log in future_work_registry.yaml
   and close without action.
 - `follow_on_workbook` — requires its own workbook/workbundle; create a FW entry or
@@ -1115,8 +1120,9 @@ as workbook prose is not actualized.
 ### Operator Decision Completeness
 
 Operator decision records require decision, rationale, actor, and date. Empty
-decision or rationale fields remain `pending` and block convergence and
-closeout. Authority PDRs remain governed by
+decision or actor fields remain `pending` and block convergence and
+closeout. A missing date or rationale on an authorized decision is a record
+correction; repair it without reopening substantive review. Authority PDRs remain governed by
 `00_Admin/specs/spec_policy_decision_record.md`; this rule also applies to
 non-authority operational decisions.
 

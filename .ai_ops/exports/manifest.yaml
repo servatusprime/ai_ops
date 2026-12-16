@@ -75,7 +75,7 @@ workflows:
     sha256_12: 6bec19573c50
 - workflow: closeout
   source: .ai_ops/workflows/closeout.md
-  source_sha256_12: 8e9eb8b4c4bc
+  source_sha256_12: cb822de42c72
   description: Prepare a read-only closeout packet, then publish through exact approval-gated
     commit, push, and PR-merge steps.
   outputs:
@@ -101,7 +101,7 @@ workflows:
     sha256_12: 1e342fd677bd
 - workflow: crosscheck
   source: .ai_ops/workflows/crosscheck.md
-  source_sha256_12: d2cbe5e3132c
+  source_sha256_12: a15dabf96950
   description: Conduct a structured peer review of work.
   outputs:
   - path: plugins/ai-ops-governance/commands/crosscheck.md

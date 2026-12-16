@@ -4,9 +4,9 @@ id: spec_workbook_structure
 module: admin
 status: active
 license: Apache-2.0
-version: 0.3.5
+version: 0.3.6
 created: 2026-01-31
-updated: 2026-12-10
+updated: 2026-12-16
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -108,8 +108,12 @@ Required gate behavior:
 
 ### VS035 R-6 forward_handoff allowance
 
-VS035 evaluates checklist_allowance only when an active or completed workbook
-contains at least one open dash-checkbox item. In that case, a top-level
+VS035 permits ordinary active workbooks to contain open checklist items.
+Completed workbooks and workbooks claiming execution_status completed or
+completion_state ready_for_receipt must have no unexplained open items.
+Completion fields are read with inline comments handled and ambiguous fields
+rejected. When an active or
+completed workbook contains open dash-checkbox items, a top-level
 checklist_allowance may record a bounded forward handoff. The accepted fields are:
 
 - kind is exactly forward_handoff.
@@ -118,10 +122,10 @@ checklist_allowance may record a bounded forward handoff. The accepted fields ar
 - open_items is a list of unique task labels that are currently open.
 - rationale is nonempty.
 
-Each listed task must match a currently open checkbox label exactly. When open
-items exist, every other open dash-checkbox item remains unexplained and fails
-VS035; duplicate or stale list entries, an unsupported kind, or missing
-target/rationale also fail. These items are counted outside triple-backtick fenced
+Each listed task must match a currently open checkbox label exactly. For completed
+workbooks, every other open dash-checkbox item remains unexplained and fails
+VS035. For either status, duplicate or stale list entries, an unsupported kind,
+or missing target/rationale also fail. These items are counted outside triple-backtick fenced
 code. When no open dash-checkbox item exists, legacy VS035 does not inspect the
 checklist_allowance block. The validator checks the declared structure and exact
 task binding; it does not decide whether the rationale is semantically sound or
@@ -260,6 +264,8 @@ forbidden. All entries in a block must use the same path anchor convention.
 
 ## Change Log
 
+- 0.3.6 (2026-12-16): Permit open tasks in active workbooks while retaining
+  declared gate validation and strict completed-workbook checks.
 - 0.3.5 (2026-12-10): Defined the fail-closed R-6 forward_handoff contract and its authority boundary.
 - 0.3.4 (2026-12-10): Bound active pauses to exact reviewer gate metadata; clarified flat
   parsing, visible verdicts, nested queue rows and state limits.

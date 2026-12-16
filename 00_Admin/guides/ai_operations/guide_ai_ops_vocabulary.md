@@ -1,9 +1,9 @@
 ---
 title: Guide: AI Ops Vocabulary
-version: 1.1.3
+version: 1.1.4
 status: active
 license: Apache-2.0
-last_updated: 2026-11-06
+last_updated: 2026-12-16
 owner: ai_ops
 related:
 - ./guide_ai_operations_stack.md
@@ -105,7 +105,9 @@ Canonical terms, accepted aliases, and explicit exclusions.
 | **Parallel Execution** | Execution | Reference | Concurrent execution | Sequential-only execution |
 
 Workbundle is the **transient folder container** under `90_Sandbox/ai_workbooks/` that groups a workbook with its
-companion artifacts. A **Workbook** is the single `.md` execution artifact.
+companion artifacts. When it belongs to a Workprogram, the workbundle is a direct child of
+`work_program_<id>/`, with no intermediate container directory. A **Workbook** is the single `.md`
+execution artifact.
 
 Workprogram coordinates multiple Workbooks/Workbundles and is not a workbook. Treat program artifacts as
 pipeline-level orchestration files. Work Proposal is governance-only and
@@ -317,7 +319,7 @@ Terms used in `.ai_ops/workflows/*.md` slash command definitions.
 | --- | --- | --- |
 | **CSCC** | Cold-start, capacity-constrained. Describes an execution context where the agent starts with no prior session state and must operate within bounded context (token budget, limited reads). CSCC lanes must be self-contained: all required context must be readable from the artifact itself without relying on session memory. | All workflows |
 | **Turbo Authorization** | Pre-authorized commit/push without interactive pause. Applies when the user has already approved the work scope. See `rb_commit_push_streamlining_01.md`. | `/closeout` |
-| **Thrift Pass** | A review to remove unnecessary content, tighten wording, and confirm each element belongs in the artifact. Reduces bloat and improves clarity. | `/crosscheck`, `/health` |
+| **Thrift Pass** | A review to remove unnecessary content, tighten wording, and confirm each element belongs in the artifact. Reduces bloat and improves clarity. | `/crosscheck` |
 | **ai_ops_session** | The period between `/work` (or `/bootstrap`) and `/work_savepoint` when repo rules actively apply. During a session, the agent follows ai_ops governance. Ending a session (via `/work_savepoint`) suspends active tracking. | `/work_savepoint` |
 
 ## 10) Mode Vocabulary

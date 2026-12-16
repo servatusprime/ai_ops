@@ -423,7 +423,30 @@ def main() -> int:
 
     # 3. VS035 base behavior
     check("VS035 completed + open item -> fail", bool(run_vs035(mod, wb("completed", "- [ ] do thing"))))
-    check("VS035 active + open item -> fail", bool(run_vs035(mod, wb("active", "- [ ] do thing"))))
+    check("VS035 active + open item -> pass", not run_vs035(mod, wb("active", "- [ ] do thing")))
+    check(
+        "VS035 active receipt claim with open work -> fail",
+        bool(run_vs035(
+            mod, wb("active", "- [ ] Build", "execution_status: completed\ncompletion_state: ready_for_receipt\n")
+        )),
+    )
+    for name, status, metadata in (
+        ("commented completed status", "completed # done", ""),
+        ("quoted completed status", "'completed' # done", ""),
+        ("commented execution claim", "active", "execution_status: completed # done\n"),
+        ("commented receipt claim", "active", "completion_state: ready_for_receipt # done\n"),
+        ("duplicate status", "active", "status: completed\n"),
+        ("duplicate execution claim", "active", "execution_status: ready\nexecution_status: completed\n"),
+        ("unreadable completion claim", "active", "completion_state: [ready_for_receipt]\n"),
+        ("escaped completion claim", "active", 'execution_status: "complet\\u0065d"\n'),
+    ):
+        check(f"VS035 {name} with open work -> fail", bool(run_vs035(mod, wb(status, "- [ ] Build", metadata))))
+    check(
+        "VS035 completed receipt claim with no open work -> pass",
+        not run_vs035(
+            mod, wb("active", "- [x] Build", "execution_status: completed\ncompletion_state: ready_for_receipt\n")
+        ),
+    )
     check("VS035 planned + open item -> exempt", not run_vs035(mod, wb("planned", "- [ ] do thing")))
     check("VS035 stub + open item -> exempt", not run_vs035(mod, wb("stub", "- [ ] do thing")))
     check("VS035 completed + all checked -> pass", not run_vs035(mod, wb("completed", "- [x] done")))
@@ -480,7 +503,7 @@ def main() -> int:
             False,
             {"report": active_report.replace("Phase 7.5 remains open.", "Inputs: <isolated mail_work> and <W1>.")},
         ),
-        ("requires an active gate", True, {"metadata": ""}),
+        ("allows ordinary active work without a gate declaration", False, {"metadata": ""}),
         ("requires the blocking report", True, {"report": None}),
         ("rejects an earlier open task", True, {"queue": active_queue.replace("[x] 0.1", "[ ] 0.1")}),
         (
@@ -1010,11 +1033,18 @@ def main() -> int:
             wb("active", "- [x] C.4 Prepare the receipt handoff\n- [ ] C.5 Run the receipt", active_handoff),
         ),
     )
+    check(
+        "VS035 receipt handoff with unlisted build task -> fail",
+        bool(run_vs035(
+            mod, wb("active", "- [ ] Build\n- [ ] C.5 Run the receipt", active_handoff)
+        )),
+    )
     bad_kind = (
         "checklist_allowance:\n  kind: sideways\n  target_artifact: wb_fix_01\n"
         "  open_items:\n    - do thing\n  rationale: x\n"
     )
     check("R-6 unsupported kind -> fail", bool(run_vs035(mod, wb("completed", "- [ ] do thing", bad_kind))))
+    check("R-6 active unsupported kind -> fail", bool(run_vs035(mod, wb("active", "- [ ] do thing", bad_kind))))
     missing_target = (
         "checklist_allowance:\n  kind: forward_handoff\n  open_items:\n    - do thing\n  rationale: x\n"
     )
