@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,13 @@ import build_closeout_packet as builder
 import yaml
 
 MSYS_LAUNCHER_FAILURE = "NtCreateDirectoryObject"
+COMMIT_HOOK_NAMES = {
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "reference-transaction",
+}
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -43,6 +51,142 @@ def _set_state(path: Path, packet: dict[str, Any], state: str, result: dict[str,
     packet["result"] = result
     packet["updated_at"] = datetime.now(timezone.utc).isoformat()
     _write_packet(path, packet)
+
+
+def _validate_hook_git_config_env(env: dict[str, str], *, has_commit_hooks: bool) -> None:
+    """Validate indexed Git config before Git calls and guard Windows hook transport."""
+
+    raw_count = env.get("GIT_CONFIG_COUNT")
+    if raw_count is None:
+        return
+    if not raw_count.isascii() or not raw_count.isdecimal():
+        raise builder.PacketError("GIT_CONFIG_COUNT must be a non-negative decimal integer before closeout hooks run")
+
+    try:
+        count = int(raw_count, 10)
+    except ValueError as exc:
+        raise builder.PacketError("GIT_CONFIG_COUNT is too large to validate before closeout hooks run") from exc
+    if count > len(env) // 2:
+        raise builder.PacketError(
+            "GIT_CONFIG_COUNT exceeds the available environment entries for indexed key/value pairs"
+        )
+    missing = [
+        name
+        for index in range(count)
+        for name in (f"GIT_CONFIG_KEY_{index}", f"GIT_CONFIG_VALUE_{index}")
+        if name not in env
+    ]
+    empty_keys = [f"GIT_CONFIG_KEY_{index}" for index in range(count) if not env.get(f"GIT_CONFIG_KEY_{index}")]
+    if missing:
+        raise builder.PacketError(
+            "indexed Git config is incomplete before closeout hooks run; missing " + ", ".join(missing)
+        )
+    if empty_keys:
+        raise builder.PacketError("indexed Git config contains empty keys: " + ", ".join(empty_keys))
+
+    # Empty indexed values are transported through a process-scoped Git
+    # configuration below when Windows hooks are present.
+
+
+def _hook_git_env(repo: Path, env: dict[str, str]) -> dict[str, str]:
+    """Preserve indexed Git settings across Windows hook shell boundaries."""
+    _validate_hook_git_config_env(env, has_commit_hooks=True)
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    if os.name != "nt" or not any(env[f"GIT_CONFIG_VALUE_{i}"] == "" for i in range(count)):
+        return dict(env)
+
+    def quote(value: str) -> str:
+        return "'" + value.replace("'", "'\\''") + "'"
+
+    pairs = [
+        quote(env[f"GIT_CONFIG_KEY_{i}"] + "=" + env[f"GIT_CONFIG_VALUE_{i}"])
+        for i in range(count)
+    ]
+    effective = {
+        key: value for key, value in env.items()
+        if key != "GIT_CONFIG_COUNT" and not key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
+    effective["GIT_CONFIG_PARAMETERS"] = " ".join(
+        part for part in [effective.get("GIT_CONFIG_PARAMETERS", ""), *pairs] if part
+    )
+    # Compare the complete ordered configuration in memory. Never log values.
+    command = ["git", "-C", str(repo), "config", "--null", "--list", "--show-scope"]
+    before = subprocess.run(command, env=env, capture_output=True, check=False)
+    after = subprocess.run(command, env=effective, capture_output=True, check=False)
+    if before.returncode or after.returncode or before.stdout != after.stdout:
+        raise builder.PacketError("cannot preserve indexed Git configuration for Windows hooks")
+    return effective
+
+
+def _standard_lfs_post_commit(snapshot: dict) -> bool:
+    """Recognize only the known, unmodified Git LFS shell hook."""
+    entry = next((item for item in snapshot.get("files", []) if item.get("path") == "post-commit"), None)
+    if entry is None:
+        return False
+    try:
+        content = (Path(snapshot["hooks_path"]) / "post-commit").read_bytes()
+    except (OSError, KeyError):
+        return False
+    return (
+        builder.sha256_bytes(content) == entry.get("sha256")
+        and builder.sha256_bytes(content.replace(b"\r\n", b"\n"))
+        == "f3eb4d1f62924c09d481a0563a84b158c66eb2feb3431cfdb3e6760aab4d661d"
+    )
+
+
+LFS_POST_COMMIT_FAILURE = "Windows native Git LFS post-commit failed:"
+
+AI_OPS_PRE_COMMIT_WRAPPER_SHA256 = "cebbdeddcef2860463d5ea8ca5796b7d003b4f3d44268829f2da60c09be2a880"
+AI_OPS_COMMIT_MSG_WRAPPER_SHA256 = "d33de105833c9891bacdd557fb0df0b3997573aa97c869ddb0094381e44c64de"
+
+
+def _native_hook_kind(snapshot: dict, name: str) -> str:
+    """Recognize only wrappers whose behavior the native runner implements."""
+    entry = next((item for item in snapshot.get("files", []) if item.get("path") == name), None)
+    if entry is None:
+        return "absent"
+    try:
+        content = (Path(snapshot["hooks_path"]) / name).read_bytes()
+    except (OSError, KeyError):
+        return "unsupported"
+    if builder.sha256_bytes(content) != entry.get("sha256"):
+        return "unsupported"
+    content = content.replace(b"\r\n", b"\n")
+    if name == "pre-commit" and builder.sha256_bytes(content) == AI_OPS_PRE_COMMIT_WRAPPER_SHA256:
+        return "ai_ops_security"
+    if name == "commit-msg" and builder.sha256_bytes(content) == AI_OPS_COMMIT_MSG_WRAPPER_SHA256:
+        return "pre_commit"
+    try:
+        from pre_commit.util import resource_text
+
+        text = content.decode("utf-8")
+        template = resource_text("hook-tmpl").replace("\r\n", "\n")
+        before, rest = template.split("# start templated\n")
+        _, after = rest.split("# end templated\n")
+        line = next(line for line in text.splitlines() if line.startswith("INSTALL_PYTHON="))
+        executable = shlex.split(line.removeprefix("INSTALL_PYTHON="))
+        if len(executable) != 1 or Path(executable[0]).resolve() != Path(sys.executable).resolve():
+            return "unsupported"
+        body = (
+            before + "# start templated\n"
+            + f"INSTALL_PYTHON={shlex.quote(executable[0])}\n"
+            + f"ARGS=(hook-impl --config=.pre-commit-config.yaml --hook-type={name})\n"
+            + "# end templated\n" + after
+        )
+        if text in (body, "#!/bin/sh\n" + body):
+            if any(item.get("path") == name + ".legacy" for item in snapshot.get("files", [])):
+                return "unsupported"
+            return "pre_commit"
+    except (ImportError, ValueError, StopIteration, UnicodeError, OSError):
+        pass
+    return "unsupported"
+
+
+def _check_native_hook_wrappers(snapshot: dict, names: tuple[str, ...]) -> str | None:
+    for name in names:
+        if _native_hook_kind(snapshot, name) == "unsupported":
+            return f"Windows native hook fallback cannot safely execute installed {name} wrapper."
+    return None
 
 
 def _run_commit(
@@ -79,6 +223,31 @@ def _run_commit(
             and MSYS_LAUNCHER_FAILURE in completed.stderr
             and hooks_path is None
         ):
+            # Never suppress unrecognized installed commit lifecycle hooks.
+            snapshot = builder.hook_snapshot(repo)
+            wrapper_error = _check_native_hook_wrappers(snapshot, ("pre-commit", "commit-msg"))
+            if wrapper_error:
+                return 1, "", wrapper_error
+            lfs_post_commit = _standard_lfs_post_commit(snapshot)
+            unsupported = sorted({
+                Path(str(item.get("path", ""))).name.casefold()
+                for item in snapshot.get("files", [])
+            } & {"prepare-commit-msg", "post-commit", "reference-transaction"})
+            if lfs_post_commit:
+                unsupported.remove("post-commit")
+            if unsupported:
+                return 1, "", (
+                    "Windows native hook fallback cannot safely execute installed hooks: "
+                    + ", ".join(unsupported)
+                    + ". Commit stopped before fallback."
+                )
+            if lfs_post_commit:
+                lfs_check = subprocess.run(
+                    ["git", "-C", str(repo), "lfs", "version"], check=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=commit_env,
+                )
+                if lfs_check.returncode:
+                    return 1, "", "Git LFS is unavailable; commit stopped before fallback."
             fallback_index = builder.index_snapshot(repo)
             fallback_changes, fallback_tree, _fallback_observed = builder.projection(repo, paths)
             native_pre_commit_code, native_pre_commit_stdout, native_pre_commit_stderr = _run_native_pre_commit(
@@ -124,8 +293,20 @@ def _run_commit(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
-                env=commit_env,
+                    env=commit_env,
                 )
+                if native_commit.returncode == 0 and lfs_post_commit:
+                    try:
+                        lfs_result = subprocess.run(
+                            ["git", "-C", str(repo), "lfs", "post-commit"], check=False,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=commit_env,
+                        )
+                    except OSError as exc:
+                        return 0, native_commit.stdout, f"{LFS_POST_COMMIT_FAILURE} {exc}"
+                    if lfs_result.returncode:
+                        # The commit already exists. Report failure through the post-commit
+                        # validation path so the caller records HEAD and blocks publication.
+                        return 0, native_commit.stdout, f"{LFS_POST_COMMIT_FAILURE} {lfs_result.stderr}"
                 fallback_note = (
                     "native pre-commit/commit-msg fallback after Windows MSYS hook launcher failure; "
                     f"PRE_COMMIT_HOME={_select_pre_commit_home(repo, commit_env)}"
@@ -237,7 +418,7 @@ def _unstage(repo: Path, paths: list[str]) -> bool:
 
 
 def _run_hook(repo: Path, hook_name: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
-    effective_env = env if env is not None else builder._git_env()
+    effective_env = _hook_git_env(repo, env if env is not None else builder._git_env())
     if hook_name == "pre-commit":
         effective_env = _pre_commit_env(repo, effective_env)
     completed = subprocess.run(
@@ -255,12 +436,15 @@ def _run_hook(repo: Path, hook_name: str, env: dict[str, str] | None = None) -> 
         and hook_name == "pre-commit"
         and MSYS_LAUNCHER_FAILURE in completed.stderr
     ):
+        error = _check_native_hook_wrappers(builder.hook_snapshot(repo), ("pre-commit",))
+        if error:
+            return 1, "", error
         return _run_native_pre_commit(repo, env)
     return completed.returncode, completed.stdout, completed.stderr
 
 
 def _pre_commit_env(repo: Path, env: dict[str, str] | None) -> dict[str, str]:
-    effective = dict(env or builder._git_env())
+    effective = _hook_git_env(repo, dict(env or builder._git_env()))
     effective["PRE_COMMIT_HOME"] = str(_select_pre_commit_home(repo, effective))
     return effective
 
@@ -365,6 +549,27 @@ def _staged_paths(repo: Path, env: dict[str, str]) -> list[str]:
 
 def _run_native_pre_commit(repo: Path, env: dict[str, str] | None) -> tuple[int, str, str]:
     effective = _pre_commit_env(repo, env)
+    if _native_hook_kind(builder.hook_snapshot(repo), "pre-commit") == "ai_ops_security":
+        # Execute the same HEAD-bound security hook used by the installed wrapper.
+        head = str(builder._git(repo, "rev-parse", "HEAD"))
+        if not builder.HEX40.fullmatch(head):
+            return 1, "", "Cannot bind native security hook to the current HEAD."
+        effective["AI_OPS_TRUSTED_HEAD"] = head
+        source = builder._git(
+            repo, "show", f"{head}:00_Admin/scripts/hooks/validate_closeout_security_head.py", text=False
+        )
+        with tempfile.TemporaryDirectory(prefix="closeout-security-head-") as directory:
+            validator = Path(directory) / "validate_closeout_security_head.py"
+            validator.write_bytes(bytes(source))
+            gate = subprocess.run(
+                [
+                    sys.executable, "-I", str(validator), "--repo-root", str(repo),
+                    "--receipt", str(repo / ".ai_ops/local/closeout_security/latest.yaml"), "--staged",
+                ],
+                cwd=repo, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=effective,
+            )
+        if gate.returncode:
+            return gate.returncode, gate.stdout, gate.stderr
     paths = _staged_paths(repo, effective)
     command = [sys.executable, "-m", "pre_commit", "run", "--hook-stage", "pre-commit"]
     command.extend(["--files", *paths] if paths else ["--all-files"])
@@ -550,6 +755,16 @@ def apply_packet(packet_path: Path, approval_path: Path, first_landing_receipt: 
     repo = Path(str(packet["repo_root"])).resolve()
     _contained_repo_path(packet_path, repo, "packet")
     _contained_repo_path(approval_path, repo, "approval")
+
+    commit_hook_names = {
+        Path(str(item.get("path", ""))).name.casefold()
+        for item in packet.get("hook_fingerprint", {}).get("files", [])
+    }
+    hook_env = builder._git_env()
+    _validate_hook_git_config_env(hook_env, has_commit_hooks=bool(commit_hook_names & COMMIT_HOOK_NAMES))
+    if commit_hook_names & COMMIT_HOOK_NAMES:
+        _hook_git_env(repo, hook_env)
+
     execution_started_at = datetime.now(timezone.utc)
     try:
         archive_gate = packet["archive_gate"]
@@ -901,6 +1116,8 @@ def apply_packet(packet_path: Path, approval_path: Path, first_landing_receipt: 
     commit_sha: str | None = None
     try:
         commit_sha = str(builder._git(repo, "rev-parse", "HEAD"))
+        if stderr.startswith(LFS_POST_COMMIT_FAILURE):
+            raise builder.PacketError(stderr.strip())
         if str(builder._git(repo, "rev-parse", "HEAD^")) != packet["head"]:
             raise builder.PacketError("commit parent does not match packet HEAD")
         actual_message = builder.normalize_commit_message(_read_commit_message(repo))

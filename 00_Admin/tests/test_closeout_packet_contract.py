@@ -27,6 +27,55 @@ APPLIER = importlib.util.module_from_spec(APPLIER_SPEC)
 APPLIER_SPEC.loader.exec_module(APPLIER)
 
 
+class HookGitConfigTransportTests(unittest.TestCase):
+    def test_windows_preserves_order_empty_values_and_quotes(self) -> None:
+        env = dict(os.environ)
+        env.update({
+            "GIT_CONFIG_COUNT": "3",
+            "GIT_CONFIG_KEY_0": "credential.helper",
+            "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": "credential.helper",
+            "GIT_CONFIG_VALUE_1": "helper's value",
+            "GIT_CONFIG_KEY_2": "core.autocrlf",
+            "GIT_CONFIG_VALUE_2": "false",
+        })
+        repo = Path(__file__).resolve().parents[2]
+        with mock.patch.object(APPLIER.os, "name", "nt"):
+            converted = APPLIER._hook_git_env(repo, env)
+        self.assertNotIn("GIT_CONFIG_COUNT", converted)
+        self.assertIn("GIT_CONFIG_PARAMETERS", converted)
+        self.assertEqual(env["GIT_CONFIG_VALUE_0"], "")
+
+    def test_incomplete_indexed_config_fails_closed(self) -> None:
+        with self.assertRaises(BUILDER.PacketError):
+            APPLIER._hook_git_env(Path.cwd(), {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.test"})
+
+
+class RoutingContractTests(unittest.TestCase):
+    def test_shared_fallback_and_target_override(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared, target = root / "ai_ops", root / "target"
+            relative = Path("00_Admin/configs/context_routing.yaml")
+            config = {"closeout_packet": {"version": "test", "limits": dict(BUILDER.DEFAULT_LIMITS)}}
+            for repo in (shared, target):
+                (repo / relative).parent.mkdir(parents=True)
+            (shared / relative).write_text(yaml.safe_dump(config), encoding="utf-8")
+            with mock.patch.object(BUILDER, "AI_OPS_ROOT", shared):
+                fallback = BUILDER.routing_snapshot(target)
+                self.assertEqual("ai_ops_context_routing", fallback["source"])
+                (target / relative).write_text(yaml.safe_dump(config), encoding="utf-8")
+                override = BUILDER.routing_snapshot(target)
+                self.assertEqual("context_routing", override["source"])
+                (target / relative).write_text("closeout_packet: null\n", encoding="utf-8")
+                with self.assertRaises(BUILDER.PacketError):
+                    BUILDER.routing_snapshot(target)
+                (target / relative).unlink()
+                (shared / relative).unlink()
+                with self.assertRaises(BUILDER.PacketError):
+                    BUILDER.routing_snapshot(target)
+
+
 class CloseoutPacketContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -301,13 +350,18 @@ class CloseoutPacketContractTests(unittest.TestCase):
         failed = mock.Mock(returncode=1, stdout="", stderr="NtCreateDirectoryObject: access denied")
         with mock.patch.object(APPLIER.os, "name", "nt"):
             with mock.patch.object(APPLIER.subprocess, "run", return_value=failed):
-                with mock.patch.object(APPLIER, "_run_native_pre_commit", return_value=(0, "native", "")) as native:
+                with (
+                    mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={"files": []}),
+                    mock.patch.object(APPLIER, "_run_native_pre_commit", return_value=(0, "native", "")) as native,
+                ):
                     result = APPLIER._run_hook(self.repo, "pre-commit", {"GIT_INDEX_FILE": "isolated"})
 
         self.assertEqual((0, "native", ""), result)
         native.assert_called_once_with(self.repo, {"GIT_INDEX_FILE": "isolated"})
 
-    def test_windows_msys_commit_launcher_failure_uses_native_commit_msg_and_no_verify_flag(self) -> None:
+    @mock.patch.object(APPLIER, "_hook_git_env", new=lambda repo, env: env)
+    @mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={"files": []})
+    def test_windows_msys_commit_launcher_failure_uses_native_commit_msg_and_no_verify_flag(self, _hooks) -> None:
         failed = mock.Mock(returncode=1, stdout="", stderr="NtCreateDirectoryObject: access denied")
         committed = mock.Mock(returncode=0, stdout="[main abc1234] test\n", stderr="")
         with mock.patch.object(APPLIER.os, "name", "nt"):
@@ -317,17 +371,23 @@ class CloseoutPacketContractTests(unittest.TestCase):
                 ) as pre_commit:
                     with mock.patch.object(
                         APPLIER, "_run_native_commit_msg_hook", return_value=(0, "commit-msg checked", "")
-                    ):
+                    ) as commit_msg:
                         with mock.patch.object(APPLIER.builder, "index_snapshot", return_value={"paths": []}):
                             with mock.patch.object(APPLIER.builder, "projection", return_value=([], [], {})):
                                 result = APPLIER._run_commit(self.repo, "test", ["existing.txt"])
 
         self.assertEqual(0, result[0])
         self.assertIn("native pre-commit/commit-msg fallback", result[1])
-        pre_commit.assert_called_once_with(self.repo, None)
+        pre_commit.assert_called_once()
+        commit_msg.assert_called_once()
+        commit_env = run.call_args.kwargs["env"]
+        self.assertIs(pre_commit.call_args.args[1], commit_env)
+        self.assertIs(commit_msg.call_args.args[2], commit_env)
         self.assertNotIn("--no-verify", run.call_args.args[0])
 
-    def test_windows_fallback_rejects_native_hook_index_mutation(self) -> None:
+    @mock.patch.object(APPLIER, "_hook_git_env", new=lambda repo, env: env)
+    @mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={"files": []})
+    def test_windows_fallback_rejects_native_hook_index_mutation(self, _hooks) -> None:
         failed = mock.Mock(returncode=1, stdout="", stderr="NtCreateDirectoryObject: access denied")
         with mock.patch.object(APPLIER.os, "name", "nt"):
             with mock.patch.object(APPLIER.subprocess, "run", return_value=failed) as run:
@@ -347,6 +407,111 @@ class CloseoutPacketContractTests(unittest.TestCase):
         self.assertIn("changed the index", result[2])
         self.assertEqual(1, run.call_count)
         commit_msg.assert_not_called()
+
+    def test_windows_fallback_refuses_other_installed_commit_hooks(self) -> None:
+        failed = mock.Mock(returncode=1, stdout="", stderr="NtCreateDirectoryObject")
+        with mock.patch.object(APPLIER.os, "name", "nt"):
+            with mock.patch.object(APPLIER, "_hook_git_env", new=lambda repo, env: env):
+                with mock.patch.object(APPLIER.subprocess, "run", return_value=failed):
+                    with mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={
+                        "files": [{"path": "post-commit"}, {"path": "prepare-commit-msg"}]
+                    }):
+                        with mock.patch.object(APPLIER, "_run_native_pre_commit") as native:
+                            result = APPLIER._run_commit(self.repo, "test", ["existing.txt"])
+        self.assertEqual(1, result[0])
+        self.assertIn("post-commit", result[2])
+        self.assertIn("prepare-commit-msg", result[2])
+        native.assert_not_called()
+
+    def test_native_hook_wrapper_rejects_custom_and_changed_scripts(self) -> None:
+        hooks = self.repo / "test-hooks"
+        hooks.mkdir()
+        content = b"#!/bin/sh\ncustom security check\n"
+        (hooks / "pre-commit").write_bytes(content)
+        snapshot = {
+            "hooks_path": str(hooks),
+            "files": [{"path": "pre-commit", "sha256": BUILDER.sha256_bytes(content)}],
+        }
+        self.assertEqual("unsupported", APPLIER._native_hook_kind(snapshot, "pre-commit"))
+        self.assertIsNotNone(APPLIER._check_native_hook_wrappers(snapshot, ("pre-commit",)))
+        snapshot["files"][0]["sha256"] = "wrong"
+        self.assertEqual("unsupported", APPLIER._native_hook_kind(snapshot, "pre-commit"))
+
+    def test_native_security_hook_binds_current_head_over_inherited_value(self) -> None:
+        head = "a" * 40
+        gate = mock.Mock(returncode=1, stdout="", stderr="gate rejected")
+        with (
+            mock.patch.object(APPLIER, "_pre_commit_env", return_value={"AI_OPS_TRUSTED_HEAD": "b" * 40}),
+            mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={}),
+            mock.patch.object(APPLIER, "_native_hook_kind", return_value="ai_ops_security"),
+            mock.patch.object(APPLIER.builder, "_git", side_effect=[head, b"# HEAD validator\n"]) as git,
+            mock.patch.object(APPLIER.subprocess, "run", return_value=gate) as run,
+        ):
+            result = APPLIER._run_native_pre_commit(self.repo, {"GIT_INDEX_FILE": "isolated"})
+        self.assertEqual((1, "", "gate rejected"), result)
+        self.assertEqual(head, run.call_args.kwargs["env"]["AI_OPS_TRUSTED_HEAD"])
+        self.assertEqual(["show", f"{head}:00_Admin/scripts/hooks/validate_closeout_security_head.py"],
+                         list(git.call_args.args[1:]))
+
+    def test_native_hook_wrapper_recognizes_generated_pre_commit(self) -> None:
+        import shlex
+        import sys
+
+        from pre_commit.util import resource_text
+
+        hooks = self.repo / "test-hooks"
+        hooks.mkdir()
+        before, rest = resource_text("hook-tmpl").replace("\r\n", "\n").split("# start templated\n")
+        _, after = rest.split("# end templated\n")
+        content = (
+            "#!/bin/sh\n" + before + "# start templated\n"
+            + f"INSTALL_PYTHON={shlex.quote(sys.executable)}\n"
+            + "ARGS=(hook-impl --config=.pre-commit-config.yaml --hook-type=pre-commit)\n"
+            + "# end templated\n" + after
+        ).encode()
+        (hooks / "pre-commit").write_bytes(content)
+        snapshot = {
+            "hooks_path": str(hooks),
+            "files": [{"path": "pre-commit", "sha256": BUILDER.sha256_bytes(content)}],
+        }
+        self.assertEqual("pre_commit", APPLIER._native_hook_kind(snapshot, "pre-commit"))
+        snapshot["files"].append({"path": "pre-commit.legacy", "sha256": "anything"})
+        self.assertEqual("unsupported", APPLIER._native_hook_kind(snapshot, "pre-commit"))
+
+    def test_windows_fallback_runs_lfs_post_commit_and_blocks_on_failure(self) -> None:
+        failed = mock.Mock(returncode=1, stdout="", stderr="NtCreateDirectoryObject")
+        ok = mock.Mock(returncode=0, stdout="ok", stderr="")
+        lfs_failed = mock.Mock(returncode=1, stdout="", stderr="lfs failed")
+        for lfs_result in (ok, lfs_failed):
+            with (
+                mock.patch.object(APPLIER.os, "name", "nt"),
+                mock.patch.object(APPLIER, "_hook_git_env", new=lambda repo, env: env),
+                mock.patch.object(APPLIER.builder, "hook_snapshot", return_value={"files": [{"path": "post-commit"}]}),
+                mock.patch.object(APPLIER, "_standard_lfs_post_commit", return_value=True),
+                mock.patch.object(APPLIER.builder, "index_snapshot", return_value={}),
+                mock.patch.object(APPLIER.builder, "projection", return_value=([], [], {})),
+                mock.patch.object(APPLIER, "_run_native_pre_commit", return_value=(0, "", "")),
+                mock.patch.object(APPLIER, "_run_native_commit_msg_hook", return_value=(0, "", "")),
+                mock.patch.object(APPLIER.subprocess, "run", side_effect=[failed, ok, ok, lfs_result]) as run,
+            ):
+                result = APPLIER._run_commit(self.repo, "test", ["existing.txt"])
+            self.assertEqual(0, result[0])  # The commit has already succeeded.
+            self.assertEqual(["lfs", "post-commit"], run.call_args.args[0][-2:])
+            if lfs_result.returncode:
+                self.assertTrue(result[2].startswith(APPLIER.LFS_POST_COMMIT_FAILURE))
+            else:
+                self.assertNotIn(APPLIER.LFS_POST_COMMIT_FAILURE, result[2])
+
+    def test_lfs_hook_recognition_rejects_modified_content(self) -> None:
+        hooks = self.repo / "test-hooks"
+        hooks.mkdir()
+        content = b"#!/bin/sh\nexit 0\n"
+        (hooks / "post-commit").write_bytes(content)
+        snapshot = {
+            "hooks_path": str(hooks),
+            "files": [{"path": "post-commit", "sha256": BUILDER.sha256_bytes(content)}],
+        }
+        self.assertFalse(APPLIER._standard_lfs_post_commit(snapshot))
 
     def test_hook_failure_detail_keeps_stdout_and_stderr(self) -> None:
         self.assertEqual(

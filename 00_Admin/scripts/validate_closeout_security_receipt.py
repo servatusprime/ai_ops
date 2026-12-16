@@ -676,6 +676,8 @@ def validate_delta_baseline(
         fail(f"delta baseline does not bind the target HEAD bytes: {row['path']}")
     if prior.get("review_basis") != "full_content":
         fail(f"delta baseline must originate from full_content review: {row['path']}")
+    if row.get("tier") == "T2" and prior.get("sha256") != row.get("sha256"):
+        fail(f"changed T2 file requires full_content review: {row['path']}")
     if prior.get("coverage") != "fully_reviewed" or prior.get("disposition") != "pass":
         fail(f"delta baseline is not a passing full review: {row['path']}")
     if prior.get("review_method") != "full-file-plus-diff" or prior.get("reviewer") in {None, "", "pending"}:
