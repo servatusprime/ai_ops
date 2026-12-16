@@ -136,3 +136,71 @@ def is_within(path: Path, root: Path) -> bool:
     except ValueError:
         return False
     return True
+
+def normalize_git_path(path: str) -> str:
+    """Validate Git's slash-separated path spelling without aliasing names."""
+
+    if "\\" in path:
+        raise ValueError("literal backslash in Git path is ambiguous and is not supported")
+    return path
+
+
+def protection_key(path: str) -> str:
+    """Return the conservative case-insensitive key used for protection rules."""
+
+    return normalize_git_path(path).casefold()
+
+
+def path_is_protected(path: str, files: set[str] | frozenset[str], prefixes: tuple[str, ...]) -> bool:
+    key = protection_key(path)
+    return key in {protection_key(value) for value in files} or any(
+        key.startswith(protection_key(prefix)) for prefix in prefixes
+    )
+
+
+def ensure_no_case_collisions(paths: list[str] | tuple[str, ...]) -> None:
+    """Reject staged paths that alias under case-insensitive filesystems."""
+
+    seen: dict[str, str] = {}
+    for path in paths:
+        normalized = normalize_git_path(path)
+        key = normalized.casefold()
+        previous = seen.get(key)
+        if previous is not None and previous != normalized:
+            raise ValueError(f"case-colliding Git paths are ambiguous: {previous!r} and {normalized!r}")
+        seen[key] = normalized
+
+
+def parse_name_only_z(payload: bytes) -> list[str]:
+    """Parse Git's NUL-delimited --name-only -z output without quote decoding."""
+
+    values = payload.split(b"\0")
+    if values and values[-1] == b"":
+        values.pop()
+    paths = [value.decode("utf-8", errors="surrogateescape") for value in values]
+    if any(not path for path in paths):
+        raise ValueError("Git returned an empty path in NUL-delimited name output")
+    ensure_no_case_collisions(paths)
+    return [normalize_git_path(path) for path in paths]
+
+
+def parse_name_status_z(payload: bytes) -> dict[str, str]:
+    """Parse NUL-delimited --name-status -z output with renames disabled."""
+
+    values = payload.split(b"\0")
+    if values and values[-1] == b"":
+        values.pop()
+    if len(values) % 2:
+        raise ValueError("Git returned malformed NUL-delimited name-status output")
+    records: dict[str, str] = {}
+    for index in range(0, len(values), 2):
+        status_bytes, path_bytes = values[index], values[index + 1]
+        status = status_bytes.decode("ascii", errors="strict")
+        if len(status) != 1 or status in {"R", "C"}:
+            raise ValueError(f"unexpected Git name-status token with renames disabled: {status!r}")
+        path = normalize_git_path(path_bytes.decode("utf-8", errors="surrogateescape"))
+        if not path:
+            raise ValueError("Git returned an empty path in NUL-delimited name-status output")
+        records[path] = status
+    ensure_no_case_collisions(list(records))
+    return records

@@ -52,21 +52,38 @@ repos:
         stages: [manual]
       - id: ai-ops-closeout-security
         name: ai_ops closeout security receipt
-        entry: >-
-           python 00_Admin/scripts/hooks/validate_closeout_security_head.py
-           --receipt .ai_ops/local/closeout_security/latest.yaml
-           --first-landing-receipt .ai_ops/local/closeout_security/first_landing.yaml
+        # A plain pre-commit installation must also read the adapter from HEAD.
+        # The Git-metadata launcher additionally protects the hook entry itself.
+        entry: &closeout_head_entry >-
+          python -I -c 'import os,pathlib,subprocess,sys,tempfile;
+          r=pathlib.Path.cwd();
+          g=lambda *a: subprocess.check_output(["git","-C",str(r),*a]);
+          h=g("rev-parse","--verify","HEAD").decode().strip();
+          t=g("write-tree").decode().strip();
+          d=tempfile.TemporaryDirectory(prefix="aiops-closeout-entry-");
+          p=pathlib.Path(d.name)/"validate_closeout_security_head.py";
+          p.write_bytes(g("show",h+":00_Admin/scripts/hooks/validate_closeout_security_head.py"));
+          e=os.environ.copy(); e["AI_OPS_TRUSTED_HEAD"]=h;
+          c=subprocess.run([sys.executable,"-I",str(p),"--repo-root",str(r),*sys.argv[1:]],env=e).returncode;
+          sys.exit(c or int(g("rev-parse","--verify","HEAD").decode().strip()!=h or g("write-tree").decode().strip()!=t))'
+        args:
+          - --receipt
+          - .ai_ops/local/closeout_security/latest.yaml
+          - --first-landing-receipt
+          - .ai_ops/local/closeout_security/first_landing.yaml
         language: system
         pass_filenames: false
         always_run: true
         stages: [pre-commit]
       - id: ai-ops-closeout-security-commit-msg
         name: ai_ops closeout security commit trailer
-        entry: >-
-           python 00_Admin/scripts/hooks/validate_closeout_security_head.py
-           --receipt .ai_ops/local/closeout_security/latest.yaml
-           --first-landing-receipt .ai_ops/local/closeout_security/first_landing.yaml
-           --commit-msg-file
+        entry: *closeout_head_entry
+        args:
+          - --receipt
+          - .ai_ops/local/closeout_security/latest.yaml
+          - --first-landing-receipt
+          - .ai_ops/local/closeout_security/first_landing.yaml
+          - --commit-msg-file
         language: system
         pass_filenames: true
         stages: [commit-msg]

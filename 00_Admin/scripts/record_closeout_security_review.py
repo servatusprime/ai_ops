@@ -125,11 +125,56 @@ def validate_snapshot(
     return hashlib.sha256(payload).hexdigest()
 
 
+def attach_candidate_approval(repo: Path, receipt: dict[str, Any], evidence_path: Path) -> str:
+    if not evidence_path.is_file():
+        fail("candidate-approval-evidence must exist")
+    approval_evidence = load_mapping(evidence_path, "candidate approval evidence")
+    expected_keys = {
+        "candidate_approval_version",
+        "scope_lock_sha256",
+        "decision",
+        "approved_by",
+        "approved_at",
+        "candidate_dispositions",
+    }
+    if set(approval_evidence) != expected_keys:
+        fail("candidate approval evidence has missing or unknown fields")
+    if approval_evidence.get("candidate_approval_version") != "1.0.0":
+        fail("candidate approval evidence must declare candidate_approval_version=1.0.0")
+    candidate_rows = [row for row in receipt["rows"] if row.get("prepass_status") == "candidate"]
+    if not candidate_rows:
+        fail("receipt has no candidate rows requiring owner approval")
+    evidence_hash = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+    receipt["review_approval"] = {
+        key: approval_evidence[key]
+        for key in (
+            "scope_lock_sha256",
+            "decision",
+            "approved_by",
+            "approved_at",
+            "candidate_dispositions",
+        )
+    }
+    evidence_ref = f"{relative_repo_path(repo, evidence_path)}@{evidence_hash}"
+    receipt["review_approval"]["evidence_ref"] = evidence_ref
+    scope_lock = str(receipt.get("scope_lock_sha256", ""))
+    validator.validate_review_approval(receipt["review_approval"], scope_lock)
+    validator.validate_candidate_approval_evidence(
+        repo,
+        receipt["review_approval"],
+        scope_lock,
+        candidate_rows,
+        receipt["rows"],
+    )
+    return evidence_ref
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--updates-file", type=Path, required=True)
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument("--candidate-approval-evidence", type=Path)
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--workspace-root", type=Path)
     args = parser.parse_args()
@@ -173,6 +218,15 @@ def main() -> int:
         for key in ALLOWED_ROW_FIELDS & set(update):
             row[key] = update[key]
 
+    if args.candidate_approval_evidence:
+        approval_path = resolve_repo_input(
+            args.candidate_approval_evidence,
+            repo,
+            workspace_root=workspace_root,
+            cwd=Path.cwd(),
+        )
+        evidence_ref = attach_candidate_approval(repo, receipt, approval_path)
+
     if args.snapshot:
         snapshot_path = resolve_repo_input(
             args.snapshot, repo, workspace_root=workspace_root, cwd=Path.cwd()
@@ -199,6 +253,8 @@ def main() -> int:
     if args.snapshot:
         print(f"SNAPSHOT {relative_repo_path(repo, snapshot_path)}")
     print(f"receipt_sha256={receipt['receipt_sha256']}")
+    if args.candidate_approval_evidence:
+        print(f"candidate_approval_evidence={evidence_ref}")
     return 0
 
 

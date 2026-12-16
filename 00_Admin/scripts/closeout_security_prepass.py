@@ -32,7 +32,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from target_paths import resolve_repo_input, resolve_repo_output, resolve_repo_root  # noqa: E402
+from target_paths import (  # noqa: E402
+    parse_name_only_z,
+    parse_name_status_z,
+    path_is_protected,
+    resolve_repo_input,
+    resolve_repo_output,
+    resolve_repo_root,
+)  # noqa: E402
 
 REVIEW_RECEIPT_VERSION = "0.2.0"
 DETERMINISTIC_RECEIPT_VERSION = "0.4.0"
@@ -78,6 +85,12 @@ MIN_FORCED_T2_FILES = (
     "00_Admin/scripts/hooks/guard_workspace_writes.py",
     "00_Admin/scripts/hooks/validate_closeout_security_head.py",
     "00_Admin/scripts/target_paths.py",
+    "00_Admin/scripts/record_closeout_security_review.py",
+    "00_Admin/scripts/emit_closeout_security_snapshot.py",
+    "00_Admin/scripts/closeout_applicability.py",
+    "00_Admin/scripts/validate_work_savepoint_receipt.py",
+    "00_Admin/scripts/hooks/install_closeout_security_launcher.py",
+    "00_Admin/scripts/hooks/trusted_closeout_security_launcher.py",
 )
 
 
@@ -278,13 +291,17 @@ def git_head(repo: Path) -> str:
 def is_deleted(repo: Path, path: str, source: str) -> bool:
     if source == "staged":
         result = subprocess.run(
-            ["git", "-C", str(repo), "diff", "--cached", "--name-status", "--no-renames", "--", path],
+            ["git", "-C", str(repo), "diff", "--cached", "--name-status", "-z", "--no-renames", "--", path],
             check=False,
-            text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        return any(line.startswith("D\t") for line in result.stdout.splitlines())
+        if result.returncode:
+            fail(result.stderr.decode(errors="replace").strip())
+        try:
+            return parse_name_status_z(result.stdout).get(path) == "D"
+        except ValueError as exc:
+            fail(f"invalid staged path listing: {exc}")
     if source == "worktree":
         target = (repo / Path(path)).resolve()
         if target.exists():
@@ -348,41 +365,41 @@ def include_hash(paths: list[str]) -> str:
 
 def change_records(repo: Path, paths: list[str], source: str) -> dict[str, str]:
     """Return the frozen change status used by the receipt scope lock."""
+
     requested = set(paths)
     if source == "staged":
-        command = ["git", "-C", str(repo), "diff", "--cached", "--name-status", "--no-renames"]
+        command = ["git", "-C", str(repo), "diff", "--cached", "--name-status", "-z", "--no-renames"]
     elif source == "worktree":
-        command = ["git", "-C", str(repo), "diff", "HEAD", "--name-status", "--no-renames"]
+        command = ["git", "-C", str(repo), "diff", "HEAD", "--name-status", "-z", "--no-renames"]
     else:
         return {path: "H" for path in paths}
     completed = subprocess.run(
         [*command, "--"],
         check=False,
-        text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if completed.returncode:
-        fail(f"cannot inspect change status: {completed.stderr.strip()}")
-    records: dict[str, str] = {}
-    for line in completed.stdout.splitlines():
-        status, _, path = line.partition("\t")
-        normalized = path.replace("\\", "/")
-        if status and normalized in requested:
-            records[normalized] = status[0]
+        fail(f"cannot inspect change status: {completed.stderr.decode(errors='replace').strip()}")
+    try:
+        changed = parse_name_status_z(completed.stdout)
+    except ValueError as exc:
+        fail(f"invalid changed path listing: {exc}")
+    records = {path: status for path, status in changed.items() if path in requested}
     untracked = subprocess.run(
-        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard", "--"],
+        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard", "-z", "--"],
         check=False,
-        text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if untracked.returncode:
-        fail(f"cannot inspect untracked paths: {untracked.stderr.strip()}")
-    for path in untracked.stdout.splitlines():
-        normalized = path.replace("\\", "/")
-        if normalized in requested:
-            records[normalized] = "A"
+        fail(f"cannot inspect untracked paths: {untracked.stderr.decode(errors='replace').strip()}")
+    try:
+        for path in parse_name_only_z(untracked.stdout):
+            if path in requested:
+                records[path] = "A"
+    except ValueError as exc:
+        fail(f"invalid untracked path listing: {exc}")
     return {path: records.get(path, "H") for path in paths}
 
 
@@ -429,7 +446,7 @@ def is_binary(path: str, data: bytes, config: dict[str, Any]) -> bool:
 
 
 def is_generated(path: str, config: dict[str, Any]) -> bool:
-    return any(path.startswith(prefix) for prefix in config.get("generated_prefixes", []))
+    return path_is_protected(path, set(), tuple(config.get("generated_prefixes", [])))
 
 
 def _blocked_data_key(value: Any, blocked_keys: set[str], max_nodes: int) -> bool | None:
@@ -763,6 +780,7 @@ def eligible_baseline_row(old: dict[str, Any], row: dict[str, Any]) -> bool:
     return (
         old.get("mode") == row.get("mode")
         and old.get("file_kind") == row.get("file_kind")
+        and old.get("tier") == row.get("tier")
         and old.get("prepass_status") == row.get("prepass_status")
         and old.get("review_basis") in {"full_content", "delta_with_baseline"}
         and (old.get("review_basis") == "full_content" or old.get("sha256") == row.get("sha256"))
@@ -776,6 +794,7 @@ def eligible_baseline_row(old: dict[str, Any], row: dict[str, Any]) -> bool:
 def preserve_attestation(
     row: dict[str, Any], old: dict[str, Any] | None, *, baseline_ref: str | None,
     baseline_sha256: str | None, repo: Path, source: str, config: dict[str, Any],
+    allow_independent_reuse: bool,
 ) -> None:
     """Preserve valid review state and switch large unchanged rows to delta packets."""
 
@@ -783,15 +802,28 @@ def preserve_attestation(
         return
     changed = old.get("sha256") != row.get("sha256")
     if changed and (
-        row.get("path") in MIN_FORCED_T2_FILES
-        or any(str(row.get("path", "")).startswith(prefix) for prefix in MIN_FORCED_T2_PREFIXES)
+        path_is_protected(str(row.get("path", "")), set(MIN_FORCED_T2_FILES), MIN_FORCED_T2_PREFIXES)
         or tier_for(str(row.get("path", "")), config) == "T2"
     ):
         return
     if not changed:
         for field in BASELINE_ROW_FIELDS:
+            if (
+                row.get("tier") == "T2"
+                and not allow_independent_reuse
+                and field in {"independent_pass", "independent_reviewer", "independent_evidence"}
+            ):
+                continue
             if field in old:
                 row[field] = old[field]
+        if row.get("tier") == "T2" and not allow_independent_reuse:
+            row.update(
+                {
+                    "independent_pass": False,
+                    "independent_reviewer": "pending",
+                    "independent_evidence": "pending",
+                }
+            )
     if not baseline_ref or not baseline_sha256 or source not in {"staged", "worktree"}:
         return
     if old.get("review_basis") == "delta_with_baseline" and not changed:
@@ -879,19 +911,34 @@ def validate_delta_policy(config: dict[str, Any]) -> None:
 
 
 def tier_for(path: str, config: dict[str, Any]) -> str:
-    if path in set(config.get("forced_t2_files", [])) | set(MIN_FORCED_T2_FILES):
-        return "T2"
-    if any(path.startswith(prefix) for prefix in tuple(config.get("forced_t2_prefixes", [])) + MIN_FORCED_T2_PREFIXES):
+    files = set(config.get("forced_t2_files", [])) | set(MIN_FORCED_T2_FILES)
+    prefixes = tuple(config.get("forced_t2_prefixes", [])) + MIN_FORCED_T2_PREFIXES
+    if path_is_protected(path, files, prefixes):
         return "T2"
     for tier in ("T0", "T1"):
         prefixes = config.get("tiers", {}).get(tier, {}).get("path_prefixes", [])
-        if any(path.startswith(prefix) for prefix in prefixes):
+        if path_is_protected(path, set(), tuple(prefixes)):
             if tier == "T0":
                 allowed = set(config.get("tiers", {}).get("T0", {}).get("allowed_extensions", []))
                 if allowed and Path(path).suffix.lower() not in allowed:
                     return "T1"
             return tier
     return "T1"
+
+
+def _reviewer_assignment(path: str, status: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Resolve model and guidance after applying any final-tier promotion."""
+
+    tier = tier_for(path, config)
+    if tier == "T0" and status == "candidate":
+        tier = "T1"
+    tier_config = config.get("tiers", {}).get(tier, {})
+    return {
+        "tier": tier,
+        "reviewer_model": tier_config.get("reviewer_model", "pending"),
+        "reviewer_runtime": tier_config.get("reviewer_runtime", "pending"),
+        "reviewer_guidance": tier_config.get("reviewer_guidance"),
+    }
 
 
 def scan_text(path: str, data: bytes, config: dict[str, Any]) -> tuple[str, list[str]]:
@@ -1047,6 +1094,9 @@ def main() -> int:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--source", choices=["head", "staged", "worktree"], default="head")
     parser.add_argument(
+        "--first-landing", action="store_true", help="build first-landing evidence using the trusted HEAD policy"
+    )
+    parser.add_argument(
         "--admission-mode",
         choices=["reviewer_read", "deterministic_admission"],
         default="reviewer_read",
@@ -1103,12 +1153,28 @@ def main() -> int:
     paths = [rel_path(value) for value in raw_paths]
     if len(set(paths)) != len(paths):
         fail("include paths must be unique")
-    config = load_config(
-        repo,
-        resolve_repo_input(args.config, repo, workspace_root=workspace_root, cwd=Path.cwd())
-        if args.config
-        else None,
-    )
+    if args.first_landing:
+        if args.admission_mode != "reviewer_read":
+            fail("--first-landing requires reviewer_read admission")
+        if args.source != "staged":
+            fail("--first-landing requires --source staged")
+        statuses = change_records(repo, paths, "staged")
+        if statuses.get(POLICY_PATH) not in {"A", "M"}:
+            fail("--first-landing paths must include a staged canonical policy change")
+        head_policy = git_bytes(repo, f"HEAD:{POLICY_PATH}")
+        try:
+            config = yaml.safe_load(head_policy.decode("utf-8")) or {}
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            fail(f"cannot load trusted HEAD closeout security policy: {exc}")
+        if not isinstance(config, dict):
+            fail("trusted HEAD closeout security policy must be a mapping")
+    else:
+        config = load_config(
+            repo,
+            resolve_repo_input(args.config, repo, workspace_root=workspace_root, cwd=Path.cwd())
+            if args.config
+            else None,
+        )
     validate_delta_policy(config)
     if args.admission_mode == "deterministic_admission" and not args.policy_source:
         fail("deterministic admission requires --policy-source")
@@ -1138,6 +1204,7 @@ def main() -> int:
     }
     rows: list[dict[str, Any]] = []
     packet_rows: list[dict[str, Any]] = []
+    statuses = change_records(repo, paths, args.source)
     packet_budget = int(config.get("packet", {}).get("estimated_tokens_per_packet", 20000))
     for path in paths:
         deleted = is_deleted(repo, path, args.source)
@@ -1158,6 +1225,7 @@ def main() -> int:
             structured_data_summary(path, data, config) if deleted and not binary and status == "clean" else None
         )
         basis = review_basis(kind, binary, structural_summary)
+        reviewer = _reviewer_assignment(path, status, config)
         row: dict[str, Any] = {
             "path": path,
             "sha256": hashlib.sha256(data).hexdigest(),
@@ -1165,16 +1233,12 @@ def main() -> int:
             "file_kind": kind,
             "review_basis": basis,
             "mode": git_mode(repo, path, args.source, deleted),
-            "tier": tier_for(path, config),
+            "tier": reviewer["tier"],
             "coverage": "not_reviewed",
             "prepass_status": status,
             "reviewer": "pending",
-            "reviewer_model": config.get("tiers", {})
-            .get(tier_for(path, config), {})
-            .get("reviewer_model", "pending"),
-            "reviewer_runtime": config.get("tiers", {})
-            .get(tier_for(path, config), {})
-            .get("reviewer_runtime", "pending"),
+            "reviewer_model": reviewer["reviewer_model"],
+            "reviewer_runtime": reviewer["reviewer_runtime"],
             "review_method": "pending",
             "independent_pass": False,
             "independent_reviewer": "pending",
@@ -1185,32 +1249,37 @@ def main() -> int:
             "source_bytes": len(data),
             "content_bytes": len(data),
             "coverage_notes": f"source_bytes={len(data)}; review_basis={basis}",
-            "_reviewer_guidance": config.get("tiers", {})
-            .get(tier_for(path, config), {})
-            .get("reviewer_guidance"),
+            "_reviewer_guidance": reviewer["reviewer_guidance"],
         }
         if structural_summary is not None:
             row["structural_summary"] = structural_summary
-        if tier_for(path, config) == "T0" and status == "candidate":
-            row["tier"] = "T1"
-            row["reviewer_model"] = config.get("tiers", {}).get("T1", {}).get("reviewer_model", "pending")
-            row["reviewer_runtime"] = config.get("tiers", {}).get("T1", {}).get("reviewer_runtime", "pending")
         if kind in {"text", "deleted", "generated"} and basis != "structured_deleted_data":
             row["content"] = data.decode("utf-8", errors="replace")
-        if (
-            attestation_receipt
-            and attestation_receipt.get("base_head") == git_head(repo)
-            and attestation_receipt.get("source") == args.source
-        ):
+        rows.append(row)
+    current_scope_lock = scope_lock(paths, rows, statuses)
+    same_review_scope = bool(
+        attestation_receipt
+        and attestation_receipt.get("base_head") == git_head(repo)
+        and attestation_receipt.get("source") == args.source
+        and attestation_receipt.get("scope_lock_sha256") == current_scope_lock
+    )
+    if (
+        attestation_receipt
+        and attestation_receipt.get("base_head") == git_head(repo)
+        and attestation_receipt.get("source") == args.source
+    ):
+        for row in rows:
             preserve_attestation(
                 row,
-                attestation_rows.get(path),
+                attestation_rows.get(str(row["path"])),
                 baseline_ref=baseline_ref,
                 baseline_sha256=baseline_sha256,
                 repo=repo,
                 source=args.source,
                 config=config,
+                allow_independent_reuse=same_review_scope,
             )
+    for row in rows:
         packet_rows.append(dict(row))
         row.pop("content", None)
         row.pop("content_bytes", None)
@@ -1218,8 +1287,6 @@ def main() -> int:
         row.pop("_baseline_receipt", None)
         row.pop("_baseline_sha256", None)
         row.pop("_reviewer_guidance", None)
-        rows.append(row)
-    statuses = change_records(repo, paths, args.source)
     packet_path = args.packet_path or args.receipt_path.with_suffix(".review.md")
     if args.admission_mode == "deterministic_admission":
         candidate_rows = [row["path"] for row in rows if row["prepass_status"] == "candidate"]

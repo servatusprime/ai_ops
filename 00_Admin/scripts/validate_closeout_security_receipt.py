@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -62,7 +63,13 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from target_paths import resolve_repo_input, resolve_repo_root  # noqa: E402
+from target_paths import (  # noqa: E402
+    parse_name_only_z,
+    parse_name_status_z,
+    path_is_protected,
+    resolve_repo_input,
+    resolve_repo_root,
+)  # noqa: E402
 
 POLICY_PATH = "00_Admin/configs/closeout_security_tiers.yaml"
 HOOK_MARKER = "validate_closeout_security_head.py"
@@ -83,6 +90,8 @@ MIN_FORCED_T2_PREFIXES = (
     "01_Resources/templates/config/",
     ".githooks/",
 )
+TRUSTED_HEAD_REF: str | None = None
+
 MIN_FORCED_T2_FILES = (
     "AGENTS.md",
     "CLAUDE.md",
@@ -94,6 +103,12 @@ MIN_FORCED_T2_FILES = (
     "00_Admin/scripts/hooks/guard_workspace_writes.py",
     "00_Admin/scripts/hooks/validate_closeout_security_head.py",
     "00_Admin/scripts/target_paths.py",
+    "00_Admin/scripts/record_closeout_security_review.py",
+    "00_Admin/scripts/emit_closeout_security_snapshot.py",
+    "00_Admin/scripts/closeout_applicability.py",
+    "00_Admin/scripts/validate_work_savepoint_receipt.py",
+    "00_Admin/scripts/hooks/install_closeout_security_launcher.py",
+    "00_Admin/scripts/hooks/trusted_closeout_security_launcher.py",
 )
 
 
@@ -106,7 +121,7 @@ def target_policy_present(repo: Path) -> bool:
     if (repo / POLICY_PATH).is_file():
         return True
     completed = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "-e", f"HEAD:{POLICY_PATH}"],
+        ["git", "-C", str(repo), "cat-file", "-e", f"{TRUSTED_HEAD_REF or 'HEAD'}:{POLICY_PATH}"],
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -218,6 +233,8 @@ def enforce_total_review_budget(packet_tokens: list[int], config: dict[str, Any]
 
 
 def git_bytes(repo: Path, spec: str) -> bytes:
+    if TRUSTED_HEAD_REF and spec.startswith("HEAD:"):
+        spec = f"{TRUSTED_HEAD_REF}:{spec[5:]}"
     completed = subprocess.run(
         ["git", "-C", str(repo), "show", spec],
         check=False,
@@ -230,6 +247,8 @@ def git_bytes(repo: Path, spec: str) -> bytes:
 
 
 def git_head(repo: Path) -> str:
+    if TRUSTED_HEAD_REF:
+        return TRUSTED_HEAD_REF
     completed = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "HEAD"],
         check=False,
@@ -244,7 +263,7 @@ def git_head(repo: Path) -> str:
 
 def head_path_exists(repo: Path, path: str) -> bool:
     completed = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "-e", f"HEAD:{path}"],
+        ["git", "-C", str(repo), "cat-file", "-e", f"{TRUSTED_HEAD_REF or 'HEAD'}:{path}"],
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -273,7 +292,7 @@ def is_binary(path: str, data: bytes, config: dict[str, Any]) -> bool:
 
 
 def is_generated(path: str, config: dict[str, Any]) -> bool:
-    return any(path.startswith(prefix) for prefix in config.get("generated_prefixes", []))
+    return path_is_protected(path, set(), tuple(config.get("generated_prefixes", [])))
 
 
 def _blocked_data_key(value: Any, blocked_keys: set[str], max_nodes: int) -> bool | None:
@@ -474,6 +493,28 @@ def expected_review_basis(
     return "full_content"
 
 
+def enforce_delta_size(path: str, delta: str, maximum_bytes: int) -> None:
+    delta_bytes = len(delta.encode("utf-8"))
+    if delta_bytes > maximum_bytes:
+        fail(f"delta exceeds delta_max_bytes for {path}")
+
+
+def enforce_packet_group_limits(
+    batch_id: str,
+    packet_count: int,
+    packet_tokens: list[int],
+    packet_budget: int,
+    session_budget: int | None,
+    receipt_version: str,
+) -> None:
+    if session_budget is None and receipt_version == "0.2.0" and packet_count != 1:
+        fail(f"null session_token_budget requires exactly one packet per review batch: batch={batch_id}")
+    if any(value > packet_budget for value in packet_tokens):
+        fail(f"packet token cap exceeded: max={packet_budget}")
+    if session_budget is not None and sum(packet_tokens) > session_budget:
+        fail(f"review batch token cap exceeded: max={session_budget}; batch={batch_id}")
+
+
 def git_delta(
     repo: Path,
     path: str,
@@ -491,7 +532,7 @@ def git_delta(
         ]
     elif source == "worktree":
         command = [
-            "git", "-C", str(repo), "diff", "HEAD", "--no-ext-diff", "--no-textconv", "--text",
+            "git", "-C", str(repo), "diff", TRUSTED_HEAD_REF or "HEAD", "--no-ext-diff", "--no-textconv", "--text",
             f"--unified={context_lines}", "--", path,
         ]
     else:
@@ -826,7 +867,7 @@ def validate_structured_deleted_data_review(repo: Path, row: dict[str, Any]) -> 
 
 def validate_review_approval(approval: Any, scope_lock: str) -> None:
     if not isinstance(approval, dict):
-        fail("structured deleted-data review requires review_approval")
+        fail("closeout review requires review_approval")
     if approval.get("scope_lock_sha256") != scope_lock:
         fail("review_approval is not bound to the frozen scope lock")
     if approval.get("decision") != "approve":
@@ -844,6 +885,101 @@ def validate_review_approval(approval: Any, scope_lock: str) -> None:
         fail("review_approval approved_at must be an ISO-8601 timestamp")
     if timestamp.tzinfo is None:
         fail("review_approval approved_at must include a timezone")
+
+
+def validate_candidate_approval_evidence(
+    repo: Path,
+    approval: Any,
+    scope_lock: str,
+    candidate_rows: list[dict[str, Any]],
+    receipt_rows: list[dict[str, Any]],
+) -> None:
+    """Bind each reviewed tripwire candidate to an owner decision and frozen scope."""
+
+    if not candidate_rows:
+        return
+    if not isinstance(approval, dict):
+        fail("candidate rows require an owner-approved review_approval")
+    allowed_approval_keys = {
+        "scope_lock_sha256",
+        "decision",
+        "approved_by",
+        "approved_at",
+        "evidence_ref",
+        "candidate_dispositions",
+    }
+    unknown = sorted(set(approval) - allowed_approval_keys)
+    if unknown:
+        fail(f"candidate review_approval has unknown fields: {', '.join(unknown)}")
+    if approval.get("scope_lock_sha256") != scope_lock:
+        fail("candidate review_approval is not bound to the frozen scope lock")
+
+    evidence_ref = approval.get("evidence_ref")
+    if not isinstance(evidence_ref, str) or not evidence_ref:
+        fail("candidate review_approval requires a hashed evidence_ref")
+    evidence_path_value, separator, _ = evidence_ref.rpartition("@")
+    if not separator:
+        fail("candidate review_approval evidence_ref must be path@sha256")
+    evidence_path = safe_path(evidence_path_value)
+    receipt_paths = {str(row.get("path")) for row in receipt_rows}
+    if evidence_path in receipt_paths:
+        fail("candidate approval evidence must remain outside the frozen closeout include set")
+    validate_evidence_ref(repo, evidence_ref)
+    _, evidence_bytes_value = evidence_bytes(repo, evidence_path)
+    try:
+        evidence = yaml.safe_load(evidence_bytes_value.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        fail(f"candidate approval evidence is not valid YAML: {evidence_path}: {exc}")
+
+    approval_fields = ("scope_lock_sha256", "decision", "approved_by", "approved_at", "candidate_dispositions")
+    if not isinstance(evidence, dict):
+        fail("candidate approval evidence must be a YAML mapping")
+    expected_evidence_keys = {"candidate_approval_version", *approval_fields}
+    if set(evidence) != expected_evidence_keys:
+        fail("candidate approval evidence has missing or unknown fields")
+    if evidence.get("candidate_approval_version") != "1.0.0":
+        fail("candidate approval evidence version must be 1.0.0")
+    for key in approval_fields:
+        if evidence.get(key) != approval.get(key):
+            fail(f"candidate approval evidence does not match review_approval field {key}")
+
+    declared = approval.get("candidate_dispositions")
+    if not isinstance(declared, list):
+        fail("candidate review_approval requires candidate_dispositions")
+    candidate_by_path = {str(row.get("path")): row for row in candidate_rows}
+    if len(candidate_by_path) != len(candidate_rows):
+        fail("candidate receipt rows contain duplicate paths")
+    declared_by_path: dict[str, dict[str, Any]] = {}
+    allowed_disposition_keys = {"path", "sha256", "resolution", "rationale"}
+    allowed_resolutions = {"resolved", "accepted", "closed", "waived"}
+    for item in declared:
+        if not isinstance(item, dict) or set(item) != allowed_disposition_keys:
+            fail("each candidate disposition must contain exactly path, sha256, resolution, and rationale")
+        path = item.get("path")
+        if not isinstance(path, str) or path in declared_by_path:
+            fail("candidate dispositions require unique exact paths")
+        declared_by_path[path] = item
+    if set(declared_by_path) != set(candidate_by_path):
+        fail("candidate dispositions do not exactly cover the receipt candidate paths")
+
+    for path, row in candidate_by_path.items():
+        item = declared_by_path[path]
+        if item.get("sha256") != row.get("sha256"):
+            fail(f"candidate disposition digest mismatch: {path}")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", ""))):
+            fail(f"candidate disposition has an invalid file digest: {path}")
+        resolution = item.get("resolution")
+        if resolution not in allowed_resolutions:
+            fail(f"candidate disposition has an invalid resolution: {path}")
+        if note_value(str(row.get("coverage_notes", "")), "candidate_resolution") != resolution:
+            fail(f"candidate row resolution does not match owner approval: {path}")
+        rationale = item.get("rationale")
+        if not isinstance(rationale, str) or not rationale.strip() or rationale.strip().casefold() in {
+            "pending", "unknown", "none", "missing", "n/a",
+        }:
+            fail(f"candidate disposition lacks a concrete rationale: {path}")
+        if not row.get("finding_refs"):
+            fail(f"candidate disposition lacks pre-pass finding references: {path}")
 
 
 def scope_lock(paths: list[str], rows: list[dict[str, Any]], statuses: dict[str, str]) -> str:
@@ -917,52 +1053,48 @@ def validate_deterministic_admission(
 
 def staged_records(repo: Path) -> dict[str, str]:
     completed = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--cached", "--name-status", "--no-renames", "--diff-filter=ACDMRTUXB"],
+        ["git", "-C", str(repo), "diff", "--cached", "--name-status", "-z", "--no-renames", "--diff-filter=ACDMRTUXB"],
         check=False,
-        text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if completed.returncode:
-        fail(f"cannot inspect staged paths: {completed.stderr.strip()}")
-    records: dict[str, str] = {}
-    for line in completed.stdout.splitlines():
-        status, _, path = line.partition("\t")
-        if status and path:
-            records[safe_path(path)] = status[0]
-    return records
+        fail(f"cannot inspect staged paths: {completed.stderr.decode(errors='replace').strip()}")
+    try:
+        return {safe_path(path): status for path, status in parse_name_status_z(completed.stdout).items()}
+    except ValueError as exc:
+        fail(f"invalid staged path listing: {exc}")
 
 
 def worktree_records(repo: Path, paths: list[str]) -> dict[str, str]:
     requested = set(paths)
     completed = subprocess.run(
-        [
-            "git", "-C", str(repo), "diff", "HEAD", "--name-status", "--no-renames"
-        ],
+        ["git", "-C", str(repo), "diff", TRUSTED_HEAD_REF or "HEAD", "--name-status", "-z", "--no-renames"],
         check=False,
-        text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if completed.returncode:
-        fail(f"cannot inspect worktree paths: {completed.stderr.strip()}")
-    records: dict[str, str] = {}
-    for line in completed.stdout.splitlines():
-        status, _, path = line.partition("\t")
-        if status and path and path in requested:
-            records[safe_path(path)] = status[0]
+        fail(f"cannot inspect worktree paths: {completed.stderr.decode(errors='replace').strip()}")
+    try:
+        changed = parse_name_status_z(completed.stdout)
+    except ValueError as exc:
+        fail(f"invalid worktree path listing: {exc}")
+    records = {safe_path(path): status for path, status in changed.items() if path in requested}
     untracked = subprocess.run(
-        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard"],
+        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard", "-z"],
         check=False,
-        text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if untracked.returncode:
-        fail(f"cannot inspect untracked paths: {untracked.stderr.strip()}")
-    for path in untracked.stdout.splitlines():
-        if path in requested:
-            records[safe_path(path)] = "A"
+        fail(f"cannot inspect untracked paths: {untracked.stderr.decode(errors='replace').strip()}")
+    try:
+        for path in parse_name_only_z(untracked.stdout):
+            if path in requested:
+                records[safe_path(path)] = "A"
+    except ValueError as exc:
+        fail(f"invalid untracked path listing: {exc}")
     return {path: records.get(path, "H") for path in paths}
 
 
@@ -1175,10 +1307,16 @@ def load_head_config(repo: Path) -> dict[str, Any]:
     return load_policy_yaml(raw.decode("utf-8"), "HEAD closeout security policy")
 
 
+def _numeric_policy_version(value: Any, label: str) -> tuple[int, ...]:
+    if not isinstance(value, str) or not value or any(not part.isdecimal() for part in value.split(".")):
+        fail(f"{label} must be a dotted numeric version")
+    return tuple(int(part) for part in value.split("."))
+
+
 def forced_t2(path: str, config: dict[str, Any]) -> bool:
     files = set(config.get("forced_t2_files", [])) | set(MIN_FORCED_T2_FILES)
     prefixes = tuple(config.get("forced_t2_prefixes", [])) + MIN_FORCED_T2_PREFIXES
-    return path in files or any(path.startswith(prefix) for prefix in prefixes)
+    return path_is_protected(path, files, prefixes)
 
 
 def source_bytes(repo: Path, path: str, source: str, file_kind: str) -> tuple[bytes, str]:
@@ -1198,7 +1336,7 @@ def source_bytes(repo: Path, path: str, source: str, file_kind: str) -> tuple[by
 
 def source_mode(repo: Path, path: str, source: str, file_kind: str) -> str:
     if file_kind in {"deleted", "deleted_binary"} or source == "head":
-        command = ["git", "-C", str(repo), "ls-tree", "HEAD", "--", path]
+        command = ["git", "-C", str(repo), "ls-tree", TRUSTED_HEAD_REF or "HEAD", "--", path]
     else:
         command = ["git", "-C", str(repo), "ls-files", "--stage", "--", path]
     completed = subprocess.run(command, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1291,6 +1429,21 @@ def main() -> int:
         )
     except ValueError as exc:
         fail(str(exc))
+    global TRUSTED_HEAD_REF
+    requested_head = os.environ.get("AI_OPS_TRUSTED_HEAD")
+    if requested_head:
+        if not re.fullmatch(r"[0-9a-f]{40}", requested_head):
+            fail("AI_OPS_TRUSTED_HEAD must be a lowercase commit SHA")
+        actual = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if actual.returncode or actual.stdout.strip() != requested_head:
+            fail("captured trusted HEAD no longer matches the repository")
+        TRUSTED_HEAD_REF = requested_head
     if args.commit_msg_file:
         try:
             lines = args.commit_msg_file.read_text(encoding="utf-8").splitlines()
@@ -1321,6 +1474,7 @@ def main() -> int:
     if receipt.get("receipt_version") not in RECEIPT_VERSIONS:
         fail("unsupported receipt_version")
     validate_shape(receipt)
+    rows = receipt["rows"]
     if args.gate and not args.staged:
         fail("real gate mode requires --staged so the receipt covers the commit slug")
     if args.gate and str(receipt["receipt_version"]) not in {"0.2.0", "0.4.0"}:
@@ -1359,16 +1513,31 @@ def main() -> int:
         if config_path is None:
             fail("--first-landing requires an explicit --config")
         staged = staged_records(repo)
-        if staged.get("00_Admin/configs/closeout_security_tiers.yaml") not in {"A", "M"}:
+        if staged.get(POLICY_PATH) not in {"A", "M"}:
             fail("--first-landing requires the canonical policy to be staged")
-        config = load_staged_config(repo, config_path)
-        if head_path_exists(repo, "00_Admin/configs/closeout_security_tiers.yaml"):
-            head_config = load_head_config(repo)
-            if (
-                str(head_config.get("version")) == str(config.get("version"))
-                and str(head_config.get("ruleset_version")) == str(config.get("ruleset_version"))
-            ):
-                fail("--first-landing requires a new canonical policy version")
+        candidate_config = load_staged_config(repo, config_path)
+        if not head_path_exists(repo, POLICY_PATH):
+            fail("--first-landing requires a HEAD policy baseline; use the explicit trusted bootstrap route")
+        config = load_head_config(repo)
+        head_policy = git_bytes(repo, f"HEAD:{POLICY_PATH}")
+        staged_policy = git_bytes(repo, f":{POLICY_PATH}")
+        if staged_policy == head_policy:
+            fail("--first-landing requires changed canonical policy bytes")
+        current_versions = (
+            _numeric_policy_version(config.get("version"), "HEAD policy version"),
+            _numeric_policy_version(config.get("ruleset_version"), "HEAD ruleset version"),
+        )
+        candidate_versions = (
+            _numeric_policy_version(candidate_config.get("version"), "staged policy version"),
+            _numeric_policy_version(candidate_config.get("ruleset_version"), "staged ruleset version"),
+        )
+        if any(new < old for new, old in zip(candidate_versions, current_versions, strict=True)):
+            fail("--first-landing blocks a staged policy version downgrade")
+        if candidate_versions == current_versions:
+            fail("--first-landing requires a policy or ruleset version advance when bytes change")
+        policy_row = next((row for row in rows if row.get("path") == POLICY_PATH), None)
+        if not policy_row or policy_row.get("sha256") != hashlib.sha256(staged_policy).hexdigest():
+            fail("first-landing receipt must bind the exact staged canonical policy bytes")
     elif args.gate and resolved_config:
         config = load_config(repo, resolved_config)
     elif args.gate:
@@ -1416,10 +1585,9 @@ def main() -> int:
         [token for _, _, tokens, _ in packet_groups for token in tokens], config
     )
     for batch_id, packet_paths, packet_tokens, packet_digests in packet_groups:
-        if any(value > packet_budget for value in packet_tokens):
-            fail(f"packet token cap exceeded: max={packet_budget}")
-        if session_budget is not None and sum(packet_tokens) > session_budget:
-            fail(f"review batch token cap exceeded: max={session_budget}; batch={batch_id}")
+        enforce_packet_group_limits(
+            batch_id, len(packet_paths), packet_tokens, packet_budget, session_budget, str(receipt["receipt_version"])
+        )
         batch_actual_tokens: list[int] = []
         for packet_path, recorded_sha in zip(packet_paths, packet_digests, strict=False):
             target = Path(str(packet_path))
@@ -1592,7 +1760,7 @@ def main() -> int:
             if row.get("prepass_status") == "candidate" and (
                 not row.get("finding_refs")
                 or note_value(str(row.get("coverage_notes", "")), "candidate_resolution")
-                not in {"resolved", "accepted", "closed"}
+                not in {"resolved", "accepted", "closed", "waived"}
             ):
                 fail(f"candidate pre-pass row lacks finding references or resolution: {path}")
     packet_by_path: dict[str, list[dict[str, Any]]] = {}
@@ -1653,8 +1821,7 @@ def main() -> int:
                     int(context_lines),
                     require_real_text=require_real_text,
                 )
-                if len(source_delta.encode("utf-8")) > delta_max_bytes:
-                    fail(f"delta exceeds delta_max_bytes for {path}")
+                enforce_delta_size(path, source_delta, delta_max_bytes)
                 expected_text = (
                     "Baseline attestation is reused for unchanged bytes.\n"
                     f"baseline_receipt: {baseline_ref}\n"
@@ -1702,12 +1869,19 @@ def main() -> int:
                 repo=repo,
                 config=config,
             )
-        if (
-            args.gate
-            and str(receipt["receipt_version"]) == "0.2.0"
-            and any(row.get("review_basis") == "structured_deleted_data" for row in rows)
-        ):
-            validate_review_approval(receipt.get("review_approval"), str(receipt["scope_lock_sha256"]))
+        if args.gate and str(receipt["receipt_version"]) == "0.2.0":
+            candidate_rows = [row for row in rows if row.get("prepass_status") == "candidate"]
+            has_structured_deletion = any(row.get("review_basis") == "structured_deleted_data" for row in rows)
+            if has_structured_deletion or candidate_rows:
+                validate_review_approval(receipt.get("review_approval"), str(receipt["scope_lock_sha256"]))
+            if candidate_rows:
+                validate_candidate_approval_evidence(
+                    repo,
+                    receipt.get("review_approval"),
+                    str(receipt["scope_lock_sha256"]),
+                    candidate_rows,
+                    rows,
+                )
     receipt_digest = hashlib.sha256(canonical_receipt(receipt)).hexdigest()
     recorded_digest = receipt.get("receipt_sha256")
     if recorded_digest and recorded_digest != receipt_digest:
