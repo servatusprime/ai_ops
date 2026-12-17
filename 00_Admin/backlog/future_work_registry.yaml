@@ -875,6 +875,82 @@ entries:
       closeout receipt as the authority and leave the current status guard in
       place until a separately approved preflight is implemented and tested.
 
+  - id: fw_20261211_01
+    title: Tighten consequential-handoff checks in /crosscheck
+    domain: governance
+    target_repo: ai_ops
+    source_workbook: >-
+      <governed_repo>/90_Sandbox/ai_workbooks/wb_operator_app_simplification_01_2026-12-07/wb_01_ledger_merges.md
+    completion_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
+    scope: >-
+      Amend the existing /crosscheck workflow and peer_review_template with one
+      applicability-triggered handoff check inside current review passes for
+      Level-3+ governed work at a consequential boundary: a transition that
+      changes authority, enables a protected write, or admits a completion
+      receipt. Use one existing evidence-ledger row to trace the last proven
+      state through the next required review/approval state to the first
+      consuming gate or command, citing the controlling contract, evidence and
+      owner of any unresolved gap. Verify control order and revalidation
+      (including after writer locks), rollback, exact hook/validator/receipt
+      predicates, and each critical accepted outcome and refusal path against
+      existing tests or evidence. A correctly modeled owner-approval wait is a
+      valid blocking handoff, not missing technical proof or acceptance. A
+      materially unproven or contradictory handoff blocks readiness. Where
+      consumers require incompatible verdict states, preserve historical gate
+      evidence and use distinct typed reports.
+      Validate with sanitized W1 cases for owner-wait versus ordinary Pass,
+      protected receipt admission, changed-HEAD restore, restore after the
+      code-binding file list changes, Submit race/refusal, approval or refusal
+      evidence, and a historical blocking verdict that cannot be converted to
+      receipt evidence by appending Pass; the C.4/R-6 open-item text must still
+      exactly match after a C.5 queue edit; include an ordinary no-applicability
+      case. Reuse the current evidence ledger, four axes, tiers and delta-only
+      reruns; add no universal review round, new script, receipt, schema, hook
+      or live action.
+    priority: medium
+    benefit: high
+    effort: m
+    readiness: ready
+    risk_if_deferred: medium
+    activation_trigger: >-
+      The requestor authorizes a bounded Level-4 workbook to update the existing
+      /crosscheck workflow and peer_review_template using sanitized W1 evidence.
+    next_review: 2027-01-15
+    status: active
+    owner: ai_ops
+    created: 2026-12-11
+    compacted_context:
+      source: >-
+        <governed_repo>/90_Sandbox/ai_workbooks/wb_operator_app_simplification_01_2026-12-07/review_wave1_tier2_delta2_2026-12-11.md
+      note: >-
+        The 2026-12-11 mid-execution report and Tier-2 delta pass 2 exposed gaps
+        at approval, runtime/receipt, restore/Submit and review-to-receipt handoffs.
+        M1 owner-wait support was independently verified, but requestor acceptance
+        and landing remained open; M2 receipt admission, D8/M4 owner disposition and
+        fresh rehearsal apply/restore were also open at report time. This item captures
+        only reusable crosscheck-scope criteria; it does not implement them.
+    notes: >-
+      Keep this separate from fw_20260716_02 (VS035 active-state enforcement),
+      fw_20261204_01 (shared-validator rollout), and closeout-admission work.
+      The planned work modifies the existing workflow/template only after the
+      activation gate. Keep applicability narrow so ordinary reviews gain no
+      extra ceremony; do not add an independent review tier or runtime mechanism.
+
+      2026-12-11 Tier-2 delta pass 2 reproduced a C.2/C.5 consumer mismatch:
+      appending a passing live delta to historical Needs revision evidence still
+      fails the completion-receipt parser. The sanitized acceptance cases now
+      require separate typed reports for incompatible consumers and preserve
+      historical gate evidence. A valid owner-wait state is blocking, not owner
+      acceptance. D8/M4 was owner-open at Tier-2 pass 2; the requestor later resolved the size question on 2026-12-11 with no numeric ceiling. This planned crosscheck item remains separate and does not close W1 gate 7.5.
+
+      Observed review gap: earlier passes verified individual components and
+      point-in-time results but did not consistently trace mutable approval,
+      HEAD, lock, review-artifact and queue state through the first consuming
+      gate. Treat this as a crosscheck-scope gap, not individual reviewer fault.
+      Fit the check inside existing passes and the evidence ledger, covering
+      Clarity, Context, Governance and Verification; Thrift favors reuse over a
+      new review round or runtime mechanism.
   - id: fw_20261204_01
     title: Finish the shared validator engine rollout in its governed CI consumer
     domain: validation
