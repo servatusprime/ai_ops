@@ -132,6 +132,44 @@ def _repo_path(repo: Path, relative: str) -> Path:
     return _contained_path(repo, Path(_safe_relative(relative)), "artifact path")
 
 
+def _receipt_evidence_path(repo: Path, relative: str, expected_sha256: str) -> Path:
+    """Resolve receipt-bound evidence from its original path or a verified archive manifest."""
+    relative = _safe_relative(relative)
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise CompletionError(f"invalid receipt evidence digest: {relative}")
+    original = _repo_path(repo, relative)
+    if original.is_file():
+        if _sha256_file(original) != expected_sha256:
+            raise CompletionError(f"hash-bound completion evidence bytes changed: {relative}")
+        return original
+    parts = Path(relative).parts
+    if len(parts) < 3 or parts[:2] != ("90_Sandbox", "ai_workbooks"):
+        raise CompletionError(f"hash-bound completion evidence is missing: {relative}")
+    group = Path(parts[2]).stem if len(parts) == 3 else parts[2]
+    archive = _contained_path(repo, Path("99_Trash") / group, "archive directory")
+    manifest_path = _contained_path(repo, archive / "receipt_relocation.yaml", "relocation manifest")
+    if not manifest_path.is_file():
+        raise CompletionError(f"hash-bound completion evidence is missing: {relative}")
+    manifest = _load_mapping(manifest_path)
+    rows = manifest.get("entries")
+    if manifest.get("version") != "1.0.0" or not isinstance(rows, list):
+        raise CompletionError(f"invalid receipt relocation manifest: {relative}")
+    matches = [row for row in rows if isinstance(row, dict) and row.get("source") == relative]
+    if len(matches) != 1 or matches[0].get("sha256") != expected_sha256:
+        raise CompletionError(f"receipt relocation does not uniquely bind evidence: {relative}")
+    destination = matches[0].get("destination")
+    if not isinstance(destination, str):
+        raise CompletionError(f"invalid receipt relocation destination: {relative}")
+    target = _repo_path(repo, destination)
+    try:
+        target.relative_to(archive)
+    except ValueError as exc:
+        raise CompletionError(f"receipt relocation escapes its archive: {relative}") from exc
+    if not target.is_file() or _sha256_file(target) != expected_sha256:
+        raise CompletionError(f"archived completion evidence is missing or changed: {relative}")
+    return target
+
+
 def _workbook_frontmatter(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
@@ -239,6 +277,8 @@ def _retained_nonblocking_reviews(
     completion_workbook: str,
     review_provenance: str | None,
     actor: str,
+    *,
+    artifact_hashes: dict[str, str] | None = None,
 ) -> list[str]:
     matches: list[str] = []
     expected_workbook = _safe_relative(completion_workbook)
@@ -246,7 +286,8 @@ def _retained_nonblocking_reviews(
         lowered = relative.lower()
         if "crosscheck" not in lowered and "review" not in lowered:
             continue
-        path = _repo_path(repo, relative)
+        expected_hash = (artifact_hashes or {}).get(relative)
+        path = _receipt_evidence_path(repo, relative, expected_hash) if expected_hash else _repo_path(repo, relative)
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
@@ -270,7 +311,7 @@ def _retained_nonblocking_reviews(
                 try:
                     snapshot_ref = _safe_relative(str(frontmatter.get("snapshot_ref", "")))
                     snapshot_sha256 = str(frontmatter.get("snapshot_sha256", ""))
-                    snapshot_path = _repo_path(repo, snapshot_ref)
+                    snapshot_path = _receipt_evidence_path(repo, snapshot_ref, snapshot_sha256)
                     reviewer = str(frontmatter.get("reviewer", "")).strip()
                     verdicts = _review_verdicts(text)
                     if (
@@ -799,6 +840,17 @@ def verify_receipt(
         if marker_payload.get(key) != receipt.get(key):
             raise CompletionError(f"run-log marker does not bind receipt field: {key}")
     review_refs = receipt.get("review_refs", [])
+    artifact_hashes = {}
+    if receipt["status"] == "success":
+        manifest = receipt.get("artifact_manifest")
+        if not isinstance(manifest, list) or _sha256(_canonical(manifest)) != receipt.get("completion_artifact_sha256"):
+            raise CompletionError("successful receipt artifact manifest is incomplete or unbound")
+        artifact_hashes = {item["path"]: item["sha256"] for item in manifest}
+        if len(artifact_hashes) != len(manifest):
+            raise CompletionError("duplicate receipt artifact paths")
+        for relative, digest in artifact_hashes.items():
+            if not _repo_path(repo, relative).is_file() or relative in review_refs:
+                _receipt_evidence_path(repo, relative, digest)
     if (
         receipt["status"] == "success"
         and _retained_nonblocking_reviews(
@@ -807,6 +859,7 @@ def verify_receipt(
             receipt["completion_workbook"],
             receipt.get("review_provenance"),
             str(receipt.get("actor", "")),
+            artifact_hashes=artifact_hashes,
         )
         != sorted(set(review_refs))
     ):

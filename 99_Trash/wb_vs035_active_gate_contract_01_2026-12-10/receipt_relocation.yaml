@@ -1,0 +1,5 @@
+version: 1.0.0
+entries:
+- source: 90_Sandbox/ai_workbooks/wb_vs035_active_gate_contract_01_2026-12-10.md
+  destination: 99_Trash/wb_vs035_active_gate_contract_01_2026-12-10/wb_vs035_active_gate_contract_01_2026-12-10.md
+  sha256: 86f921c6c48b966e0a3994a6de3832bff50865029332275d5a804a6a00d7f7a0

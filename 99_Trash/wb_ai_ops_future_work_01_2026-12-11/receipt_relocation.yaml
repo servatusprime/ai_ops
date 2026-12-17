@@ -1,0 +1,20 @@
+version: 1.0.0
+entries:
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/README.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/README.md
+  sha256: f72b4db3337dbc28a403aca95a73c773a5c1887c960a2ce7d7106455beca57fd
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
+  sha256: eb1c7c5431b49d4ddb3b49fc3e6d7805064db3e7ac07d4f2787824f278343871
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  sha256: 0e6ae2320efb054a4c12a5ddde38cf4bd9146c6bbfe16b8652659f99b7c0fec7
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  sha256: 587ad22b69be6b73ea84e4affc3a7d9201563d1988452fb80c9032a56f227f70
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
+  sha256: 7d9233030e3ed7e9b5d77575a4439c797b53477a43ae6c83177d8b92a45b8a23
+- source: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  destination: 99_Trash/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  sha256: 4a81417f47af3dea1eed6b8e8e7baffa755b3b12e28df1106678300bdc9ad029
