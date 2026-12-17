@@ -2,7 +2,7 @@
 name: ai_ops_setup
 description: Run ai_ops setup scripts for skills, commands, and supported instruction surfaces
 kind: workflow
-version: 0.3.4
+version: 0.3.5
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -179,6 +179,40 @@ Only install target paths and `work_repos` shift between configs.
 - Workspace topology: Config A (ai_ops = workspace root), Config B (nested), or Config C (standalone)
 - Desired installs: skills, commands, or both (must be explicitly confirmed)
 
+## Target Repo Preservation Preflight (Mandatory)
+
+Before writing setup state or installing wrappers in a target repo, inspect the
+target's own instructions and configuration layers. Setup is additive: a missing
+setup receipt does not authorize replacing other machine-local or repo-native
+configuration.
+
+1. Read the target `AGENTS.md` and `README.md`. If present, read its bootstrap or
+   workspace config such as `aiops.yaml`, and follow any referenced framework
+   repo or profile instructions. Read existing `.ai_ops/local/config.yaml`,
+   `.ai_ops/local/setup/state.yaml`, and active `.ai_ops/local/work_state.yaml`
+   before deciding which setup paths are missing.
+2. Inspect only the intended write targets and their install roots. Record which
+   targets exist, are ignored/tracked, or have local edits. Preserve other files
+   under `.ai_ops/local/`, `.local/`, and tool settings folders; do not copy
+   profiles or repo overlays into the ai_ops config template.
+3. If a target config exists, merge only the user-confirmed fields and preserve
+   unknown keys and repo-specific settings. If it is missing, create the setup
+   config from the contract template only after reading adjacent repo config;
+   set the confirmed modality and validation policy without fabricating model,
+   validator, work-repo, or profile choices. Do not rewrite active work state.
+4. Treat configured repo lists as additive and idempotent. Match existing
+   entries by resolved repo path, add only missing repos, and retain all fields
+   such as `validator_config`, `savepoint_validation`, and custom commands.
+   Template examples with empty command lists apply only to a genuinely new
+   registration; never use them to replace an existing list.
+5. If a settings or config target is dirty, has conflicting local choices, or
+   cannot be reconciled without replacing user-authored values, stop before the
+   write. Review the exact target diff and get requestor approval for that
+   replacement. A read-only `--check` result does not authorize `--write`.
+6. Verify `.ai_ops/local/**` setup outputs are ignored. Keep this setup lane
+   limited to declared targets; do not write the enclosing workspace root or
+   private profile/data files unless they are explicitly named in scope.
+
 ## Model Availability Note
 
 `/ai_ops_setup` can reliably confirm runtime surface and install scope, but cannot reliably auto-detect all model
@@ -213,7 +247,9 @@ contract.
    - Ask: "For governed repos, use ai_ops validators/linters or repo-native tooling?" -> captures `governed_validation_policy`
    - If `installation_target` is `none`, stop and confirm no install performed.
 2. Detect OS or ask if not detectable.
-3. If `AGENTS.md` is missing in the target repo, point the user to the onboarding guide in `HUMANS.md`.
+3. For an existing target repo, run the Target Repo Preservation Preflight.
+   If `AGENTS.md` is missing, point the user to the onboarding guide in
+   `HUMANS.md` before making setup writes.
 4. For a new top-level governed repository, bootstrap the minimum governed
    shape before installing tool surfaces:
    - choose exactly one domain anchor (`--domain-dir src`, for example), or
@@ -229,13 +265,19 @@ contract.
    - it runs the structural validator before reporting success. If the target
      already contains non-empty root instructions, transition to `/work` and
      reconcile manually rather than overwriting them.
-5. If `.ai_ops/local/config.yaml` exists, update `customizations.validation_policy.governed_mode` with the confirmed
-   `governed_validation_policy`. If it does not exist, create it from the template and apply the value after
-   confirmation.
+5. If `.ai_ops/local/config.yaml` exists, update only
+   `customizations.validation_policy.governed_mode` with the confirmed
+   `governed_validation_policy`, preserving all other keys and values. If it is
+   missing, first inspect the target's repo-native config and local state, then
+   create it from the template with only confirmed setup values populated. Do
+   not replace `aiops.yaml`, `.local/profile.yaml`, or other configuration with
+   this template.
 6. **Configure target/external repos** (governed workflow prerequisite):
    - Ask: "Do you have external repos you want ai_ops to govern (for `/work_savepoint`, `/closeout`, and `/lint` in
      Governed or External mode)?"
-   - If yes: for each target repo, add an entry to `workspace.work_repos` in `.ai_ops/local/config.yaml`:
+   - If yes: for each target repo, merge an entry into the existing
+     `workspace.work_repos` list in the ai_ops stack's
+     `.ai_ops/local/config.yaml` (not the target repo's local config):
      - `path:` — relative to `workspace_root` (see Workspace Topology section for Config A/B/C).
        Absolute paths are also accepted for repos outside the workspace. At runtime,
        relative paths are joined with the workspace root before comparing to the resolved
@@ -243,7 +285,10 @@ contract.
      - `sandbox_dir:` — subdirectory used for work artifacts (default: `90_Sandbox`).
      - `savepoint_validation.minimum_commands:` — validator commands to run before savepoint. Default `[]`; populate
        when repo-native validators are identified via `/customize` or manual edit.
-   - Example entry for a target repo alongside ai_ops in the same workspace:
+   - Add only repos not already present by resolved path. Preserve all existing
+     entries and custom fields, including validator configuration and populated
+     `savepoint_validation.minimum_commands`. Never replace an existing list
+     with the example below. This example applies only to a new registration:
 
      ```yaml
      workspace:
@@ -262,9 +307,40 @@ contract.
      or re-invoke `/ai_ops_setup` at any time to add new repos to `work_repos`.
    - If `governed_validation_policy` is `repo_native`, `work_repos` entries are still used for repo-root resolution
      at runtime; `minimum_commands` is ignored (validators are auto-detected from the repo's native tooling).
+
+   - **Report selected-repo quality-gate readiness (read-only)**
+     - Limit this inventory to repos selected or added in the current setup. Do not
+       rescan every `work_repos` entry during routine setup. If no governed repo is
+       selected, report that no repo inventory was performed.
+     - For each selected repo, report its central registration and exact declared
+       `validator_config` path, if any; whether that path exists; and any evident
+       repo-native validator config path. Do not infer rule coverage from a file name
+       or choose a validator without owner confirmation.
+     - Report `savepoint_validation.minimum_commands` as `UNAVAILABLE` when missing
+       or empty, and as `configured, not executed` when nonempty. Setup does not run
+       these commands or claim they pass. If unavailable, ask whether the owner wants
+       an existing repo-specific command registered; do not invent one or edit target
+       repository settings.
+     - Resolve the effective hook directory with
+       `git -C <target_repo> config --show-origin --get core.hooksPath`; when unset,
+       use `git -C <target_repo> rev-parse --git-path hooks`. Report which
+       `pre-commit`, `commit-msg`, and
+       `pre-push` entrypoints are present there, plus relevant hook config files such
+       as `.pre-commit-config.yaml` or `.githooks/`. Distinguish quality checks from
+       documented operator/safety guards. Do not treat a pre-push approval guard as
+       validation or infer that an uninstalled config is an active hook.
+     - List `.github/workflows/*.yml` and `.yaml` files when present. File presence
+       does not establish a required merge check. Report required-check enforcement
+       as `Unknown` unless live provider branch-protection evidence was directly
+       verified; do not infer it from workflow YAML.
+     - Present one compact row per selected repo with validator config,
+       minimum-command state, effective hook entrypoints, workflow files, and
+       required-check state. Do not write configs, hooks, CI, or branch protection
+       as part of this report.
 7. Check existing installation state for the selected surface and scope:
-   - If wrappers already exist at the target scope root, report "already installed" and offer `--force` overwrite or
-     stop.
+   - If wrappers already exist at the target scope root, report "already
+     installed" and make no changes. Use `--force` only after the requestor
+     approves the exact install root and the overwrite plan.
 8. Run the matching script(s) from `.ai_ops/setup/` with the resolved scope flag:
    - Claude skills: `setup_claude_skills.bat|.sh [--workspace|--repo]`
    - Claude app: no install script; confirm direct workflow-reference lane
@@ -325,21 +401,29 @@ contract.
 
 2. Recommend hooks configuration and two-file permission separation (structural governance enforcement):
 
-- "Copy the hooks template from `01_Resources/templates/config/hooks_template.json`
-  into `.claude/settings.local.json` at your workspace root. The template keeps
-  only the read-only SessionStart context injection and advisory PreToolUse
-  Level 4 path warning. The dynamic PostToolUse npx Markdown hook is disabled
-  pending a repository-local integrity-controlled replacement."
+- "For hooks, use the template at `01_Resources/templates/config/hooks_template.json`.
+  If `.claude/settings.local.json` is missing, create it from the template after
+  confirming the path is ignored. If it already exists, merge only the `hooks`
+  key and preserve all other settings such as `env` and `permissions`; never
+  replace the whole file with this hooks-only template. Review the exact change
+  and stop if existing hook definitions conflict. The template keeps only the
+  read-only SessionStart context injection and advisory PreToolUse Level 4 path
+  warning. The dynamic PostToolUse npx Markdown hook is disabled pending a
+  repository-local integrity-controlled replacement."
 - "Keep `.claude/settings.local.json` for hooks and machine-local overrides only.
   Do not duplicate `allow`/`deny` entries that already appear in the committed
   `.claude/settings.json`. The two-file separation is: `settings.json` (committed,
   allow/deny rules, portable across machines) and `settings.local.json` (gitignored,
   hooks + machine-local keys only)."
 - "Verify `.claude/settings.local.json` is listed in `.gitignore` before committing."
-- "Run the settings synchronizer in check mode first. Use `--strict` only for
-  an explicitly approved portable target; it drops target-only permission
-  additions while preserving hook keys. The synchronizer refuses workspace
-  escapes, symlink/reparse targets, and Git mutation additions."
+- "Run the settings synchronizer in check mode first. Before `--write`, review
+  the exact per-target diff and confirm that each target is clean or that its
+  dirty changes have been reconciled. Do not use `--write --all` to bypass a
+  dirty/conflicting target, and never use `--strict` without explicit approval
+  for each affected target; it drops target-only allow entries. A read-only
+  check report does not approve a write. The synchronizer refuses workspace
+  escapes and symlink/reparse targets, and filters commands that must remain
+  prompt-gated."
 
 3. New machine onboarding — workspace and global `~/.claude/` configuration:
 
@@ -352,15 +436,19 @@ contract.
   (run from workspace root). This strips global-only keys (`defaultMode`,
   `additionalDirectories`, `effortLevel`) and propagates only `allow`/`deny` rules."
 - "For governed repos, run `sync_claude_settings.py --write --target <repo>/.claude/settings.json`
-  to align the repo file with the workspace template. Add repo-specific allow entries
-  (e.g. `conda activate gis-etl:*`) after sync — these are the only allowed repo overrides."
+  only after the target-specific diff is reviewed and approved. Add repo-specific
+  allow entries only when the synchronizer permits them; commands classified as
+  prompt-required (including `conda` commands) must remain prompt-gated and are
+  filtered from the allow list."
 - "Run `sync_claude_settings.py --check` periodically to detect drift as the template evolves."
 
 3b. **Global `~/.claude/settings.json`** (user-global, new machine only):
 
-- "Apply the global settings template from `01_Resources/templates/config/settings_global_template.json`
-  to `~/.claude/settings.json`. This replaces accumulated one-off rules with
-  category-level permissions and a deny list for sensitive commands."
+- "On a new machine with no existing `~/.claude/settings.json`, apply the global
+  settings template from `01_Resources/templates/config/settings_global_template.json`.
+  If the file already exists, do not replace it as a setup side effect: review
+  and merge the intended permission changes, or obtain explicit approval for a
+  documented replacement after preserving the existing file."
 
 ## Lane
 
@@ -390,6 +478,11 @@ Default lane: Coordinator -> Builder.
 - Setup receipt (`.ai_ops/local/setup/state.yaml`): contract version,
   installed surface summary, timestamp.
 - Readiness report for setup-gated lanes (`/work`, `/customize`, `/profiles`).
+- Selected-repo quality-gate inventory with exact configured paths, `UNAVAILABLE`
+  or `configured, not executed` minimum-command state, effective hook entrypoints,
+  workflow-file presence, and required-check state (`Unknown` unless verified from
+  live provider evidence). This report is read-only and limited to repos selected
+  or added during the current setup invocation.
 
 ## Resources
 

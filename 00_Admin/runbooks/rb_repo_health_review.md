@@ -1,9 +1,9 @@
 ---
 title: rb_repo_health_review
-version: 0.5.4
+version: 0.5.5
 status: active
 license: Apache-2.0
-last_updated: 2026-03-25
+last_updated: 2026-12-12
 owner: ai_ops
 related:
   - .ai_ops/workflows/health.md
@@ -307,6 +307,46 @@ lists ai_ops governance in `AGENTS.md` workspace topology).
    - **Critical** when active workbooks require validation before execution.
    - **Warning** when no active execution work depends on it yet.
 
+### 3.6.1 Opt-in Registered Static Validators
+
+The target repo may declare read-only static validators in its existing
+`AGENTS.md` under `## Health Validators`. An absent section or empty list means
+there is no additional validator for `/health` to run. A registration must
+specify:
+
+- a stable validator ID and exact command,
+- the exact repo or subpath scope it covers,
+- the expected success exit code,
+- the responsible owner, and
+- what a non-success result means for that scope.
+
+The scope is `.` for the whole repo or one exact repo-relative path; do not
+accept wildcard scopes. A registration matches when the selected health scope
+contains its full declared path. This illustrates the shape only; replace every
+placeholder with an existing target-repo validator and its actual contract:
+
+```yaml
+health_validators:
+  - id: "runbook-links"
+    command:
+      - "python"
+      - "<repo-relative-validator-command>"
+    scope: "00_Admin/runbooks"
+    success_exit_code: 0
+    owner: "repository maintainer"
+    failure_meaning: "<specific failure meaning for this validator>"
+```
+
+Before invocation, inspect the command and its
+documented behavior for writes, package installation, network access, or live
+operations; `/health` may run only a read-only static check. Run every registered
+command whose exact scope matches the requestor-selected health scope. Record
+the ID, command, scope, exit code, and concise result in the report. A malformed
+or unsafe matching entry, unavailable command, or non-success exit code means
+the scope cannot be reported healthy; route remediation to `/work`. Do not
+substitute a different command or claim success from a prior run. If no entry
+matches, record that no opt-in validator applied.
+
 ### 3.7 Option 3 Section Placement and Dedup Lane
 
 When Option 3 is selected:
@@ -385,6 +425,7 @@ Detect lock-prone execution conditions before recommending cleanup/remediation.
    - Dead chain analysis (if in scope)
    - Dead-chain strength lane (if in scope)
    - Lock preflight and recovery signals
+   - Registered static validators when an exact registration matches the selected scope
 
 3. **Classify findings:** Assign severity to each issue:
    - **Critical:** Broken functionality, security risk, missing essential files

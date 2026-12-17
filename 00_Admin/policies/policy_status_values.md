@@ -1,7 +1,7 @@
 ---
 title: Status Values Policy
-version: 0.2.1
-updated: 2026-11-09
+version: 0.2.2
+updated: 2026-12-12
 status: active
 license: Apache-2.0
 ---
@@ -53,8 +53,9 @@ When an artifact transitions to `deprecated`:
 4. Update any references (README, manifest, registry) to remove or redirect
    the deprecated entry.
 
-`99_Trash/` items are subject to ~30-day auto-purge per repository structure
-policy. See `guide_repository_structure.md` for folder semantics.
+`99_Trash/` is a quarantine area. Purge is manual and scoped; age alone does not
+authorize deletion. Preserve required recovery and provenance until an approved
+cleanup decision. See `guide_repository_structure.md` for folder semantics.
 
 ## Quality Rule for Active
 

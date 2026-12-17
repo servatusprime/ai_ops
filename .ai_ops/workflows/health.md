@@ -2,7 +2,7 @@
 description: "Run a repo health check\u2014verify the repo is consistent and clean."
 name: health
 kind: workflow
-version: 0.1.6
+version: 0.1.7
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -138,6 +138,23 @@ The detailed execution procedure is in `00_Admin/runbooks/rb_repo_health_review.
 - **Preflight Contract**: Lock preflight and recovery signals are defined in
   `rb_repo_health_review.md`.
 
+## Opt-in Registered Static Validators
+
+The target repository may register read-only static validators in its existing
+`AGENTS.md` under `## Health Validators`. No registration means no additional
+validator is required. Each entry must give an exact command, the exact repo or
+subpath scope it covers, its expected success exit code, its owner, and the
+failure meaning. A registration may not use a wildcard scope or a command that
+edits files, installs packages, or makes live changes.
+
+For the selected health scope, run every matching registered command exactly as
+declared and capture its exit code and findings. Do not claim the selected scope
+is healthy when a matching registration is malformed, cannot be run safely, or
+returns a non-success exit code; report the failed registration and route any
+remediation to `/work`. Report when no registered validator matches. This hook
+only invokes validators owned by the target repository; ai_ops does not embed
+their domain rules or commands.
+
 ## Steps
 
 ### Inside Repo (Maintainer)
@@ -146,7 +163,9 @@ The detailed execution procedure is in `00_Admin/runbooks/rb_repo_health_review.
 2. Confirm scope and (if needed) output location.
 3. Execute the detailed procedure in
    `00_Admin/runbooks/rb_repo_health_review.md`.
-4. Return findings with severity, fix stubs, route metadata, and lock-preflight
+4. Apply `Opt-in Registered Static Validators` for the selected scope and
+   include each matching command's result in the health report.
+5. Return findings with severity, fix stubs, route metadata, and lock-preflight
    results.
 
 ### External Repo (User)
@@ -154,11 +173,13 @@ The detailed execution procedure is in `00_Admin/runbooks/rb_repo_health_review.
 1. Confirm working on requestor's repo, selected scope, and output location.
 2. Read `customizations.validation_policy.governed_mode` from `.ai_ops/local/config.yaml`.
 3. Execute the runbook procedure against the target repo's stated rules.
-4. If governed mode baseline checks apply and `governed_mode: ai_ops`, run the
+4. Apply `Opt-in Registered Static Validators` for the selected scope and
+   include each matching command's result in the health report.
+5. If governed mode baseline checks apply and `governed_mode: ai_ops`, run the
    validator readiness lane from the runbook.
-4. Run scope-specific lanes on requestor-approved targets and produce artifacts
+6. Run scope-specific lanes on requestor-approved targets and produce artifacts
    only when output location is confirmed.
-5. Return findings and recommended fixes, including lock-preflight status for
+7. Return findings and recommended fixes, including lock-preflight status for
    any blocked cleanup/archive actions.
 
 ## Entropy Reduction Pass (Comprehensive Scope)

@@ -1,8 +1,8 @@
 ---
 title: Guide: Workprograms
-version: 0.2.0
+version: 0.2.1
 status: active
-last_updated: 2026-03-04
+last_updated: 2026-12-13
 owner: ai_ops
 license: Apache-2.0
 related:
@@ -54,7 +54,7 @@ Each Workprogram folder MUST include:
 - **Program Spec** (use spec template; filename `spec_<program_id>.md`)
 - **Program index/README** (`README.md`) listing included workbooks/workbundles and status
 - **Workbook registry** (list of workbooks/workbundles and their paths)
-- **Work workbundles folder** (`work_packets/`) when the program includes workbooks
+- Workbundle directories as direct children of the program root when the program includes workbooks
 - **Execution Strategy** section in program `README.md` declaring mode, model tier, isolation, actor
 
 Optional:
@@ -85,7 +85,7 @@ Naming rules:
 
 - `program_id` is lower_snake_case.
 - Keep all Workprogram artifacts inside the folder.
-- Store workbundles under `work_program_<program_id>/work_packets/`.
+- Store workbundle directories directly under `work_program_<program_id>/`; do not add an intermediate container directory.
 
 ## Structure (example)
 
@@ -95,9 +95,8 @@ work_program_example_program/
   execution_spine.md
   spec_example_program.md
   workbooks_registry.md
-  work_packets/
-    wb_example_step_01_2026-01-14/
-      wb_example_step_01.md
+  wb_example_step_01_2026-01-14/
+    wb_example_step_01.md
 ```
 
 ## Workbook registry example
@@ -107,9 +106,9 @@ work_program_example_program/
 workbooks_registry.md
 | Workbook ID | Path | Status | Dependencies |
 | --- | --- | --- | --- |
-| wb_example_step_01 | 90_Sandbox/ai_workbooks/work_program_example_program/work_packets/wb_example_step_01_2026-01-14/wb_example_step_01.md | active | none |
-| wb_example_step_02 | 90_Sandbox/ai_workbooks/work_program_example_program/work_packets/wb_example_step_02_2026-01-14/wb_example_step_02.md | planned | wb_example_step_01 |
-| wb_example_step_03 | 90_Sandbox/ai_workbooks/work_program_example_program/work_packets/wb_example_step_03_2026-01-14/wb_example_step_03.md | planned | wb_example_step_02 |
+| wb_example_step_01 | 90_Sandbox/ai_workbooks/work_program_example_program/wb_example_step_01_2026-01-14/wb_example_step_01.md | active | none |
+| wb_example_step_02 | 90_Sandbox/ai_workbooks/work_program_example_program/wb_example_step_02_2026-01-14/wb_example_step_02.md | planned | wb_example_step_01 |
+| wb_example_step_03 | 90_Sandbox/ai_workbooks/work_program_example_program/wb_example_step_03_2026-01-14/wb_example_step_03.md | planned | wb_example_step_02 |
 ```
 <!-- markdownlint-enable MD013 -->
 

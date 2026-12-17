@@ -1,10 +1,10 @@
 ---
 title: future_work_registry
-version: 0.6.31
+version: 0.6.32
 status: active
 owner: ai_ops
 created: 2026-01-07
-updated: 2026-12-07
+updated: 2026-12-12
 relocation_note_2026_09_04: >-
   fw_20260904_01 (resolvable dependency manifest for governed execution repos)
   relocated to the named governed repo's own
@@ -125,8 +125,7 @@ prune_note_2026_11_04: >-
   invariant).
 intake_note_2026_11_06: >-
   Added two self-contained follow-ons from the expanded-scope remediation
-  report: fw_20261106_02 for receipt-bound removal preflight and fw_20261106_03
-  for semantic material-delegation topology validation. The aggregate review
+  report: fw_20261106_02 for receipt-bound removal preflight. The aggregate review
   ceiling follow-on was adjudicated during the 2026-11-09 continuation and
   removed after the ceiling was replaced by per-packet and loop controls.
   R-08 remains contained by fw_20260315_01. Accepted boundaries R-04, R-06,
@@ -145,7 +144,7 @@ maintenance_note_2026_11_06: >-
 pointer_sweep_note_2026_11_06: >-
   Phase 1/2 registry sweep searched ai_ops 90_Sandbox, 99_Trash, 00_Admin and
   the outer governed repository. Repaired exact surviving pointers for
-  fw_20260315_01, fw_20260721_02, fw_20260721_03 and fw_20260902_02.
+  fw_20260315_01, fw_20260721_02 and fw_20260902_02.
   Exact external evidence was found for fw_20260817_01 through fw_20260817_04
   and fw_20260820_01; their canonical fields use the required generic
   <governed_repo> placeholder while the exact observed paths are recorded in
@@ -153,10 +152,7 @@ pointer_sweep_note_2026_11_06: >-
   points to a surviving health/remediation workbook that explicitly carries
   the request as out of scope; fw_20260726_01 already points at its archived
   health-pilot workbook, which explicitly records that the pilot did not
-  complete the registry item. Missing historical source artifacts for
-  fw_20260227_03 and fw_20260619_02 were not replaced with
-  guessed paths. The two rows removed in the later D1/D3 disposition are not
-  part of the live registry. This pointer-sweep note remains historical and
+  complete the registry item. This pointer-sweep note remains historical and
   does not authorize or describe completion-command deletion.
 scorecard_sync:
   required: true
@@ -270,7 +266,7 @@ entries:
       adds native session memory, an MCP server for ai_ops state tracking is
       built, or equivalent tooling enables cross-turn state evaluation).
     next_review: 2027-01-15
-    status: planned
+    status: deferred
     owner: ai_ops
     created: 2026-03-15
     compacted_context:
@@ -308,7 +304,7 @@ entries:
       Requestor approves expansion from workflow guardrails to policy/config +
       validator-backed enforcement.
     next_review: 2027-01-15
-    status: planned
+    status: deferred
     owner: ai_ops
     created: 2026-02-16
     compacted_context:
@@ -322,130 +318,6 @@ entries:
       ai_ops or outer-workspace search. The surviving health workbook carries
       this row as explicitly out of scope pending a concrete protected-path
       authority failure and a separately approved validator scope.
-
-  - id: fw_20260227_03
-    title: Add examples/ directory with sample artifacts
-    domain: documentation
-    target_repo: ai_ops
-    source_workbook: >-
-      90_Sandbox/ai_workbooks/wp_oss_readiness_01_2026-02-26/wb_oss_pre_commit_completions_01.md
-    completion_workbook: null
-    proposed_workbook: null
-    scope: >-
-      Create an `examples/` directory containing sample workbooks, workbundles,
-      or runbooks that demonstrate typical ai_ops usage patterns. Scope and
-      structure to be determined based on initial community feedback post-release.
-    priority: low
-    benefit: medium
-    effort: m
-    readiness: deferred
-    risk_if_deferred: low
-    activation_trigger: >-
-      Post-release; first external contributor or usage question signals
-      what examples are most needed.
-    next_review: 2027-01-15
-    status: planned
-    owner: ai_ops
-    created: 2026-02-27
-    compacted_context:
-      source: wb_oss_pre_commit_completions_01.md seed S8
-      note: Deferred from WB4 pre-commit completions pass. Post-release scope.
-    notes: Post-release. Defer until community feedback indicates which examples are most useful.
-
-  - id: fw_20260504_01
-    title: Bounded subagent budget guidance for discretionary delegation
-    domain: governance
-    target_repo: ai_ops
-    source_workbook: >-
-      99_Trash/wb_ai_first_operating_model_uplift_review_01_2026-07-13/wb_track_b_director_graph_sandbox_proof_01.md
-    completion_workbook: null
-    proposed_workbook: null
-    scope: >-
-      If ordinary Coordinator-led execution shows recurring token or cost
-      pressure, add a small model-neutral budget hint to discretionary
-      subagent/sidecar briefs. Keep inheritance, warnings, and stop behavior
-      optional and task-scoped; do not create a Director protocol, per-run
-      budget ledger, or mandatory topology.
-    priority: medium
-    benefit: medium
-    effort: m
-    readiness: deferred
-    risk_if_deferred: low
-    activation_trigger: >-
-      A measured delegation run shows recurring budget pressure that a compact
-      task-scoped hint can reduce without adding ceremony.
-    next_review: 2027-01-15
-    status: planned
-    owner: ai_ops
-    created: 2026-05-04
-    compacted_context:
-      source: >-
-        Identified during wb_platform_governance_uplift_01 cost_governance rollout
-        review (2026-05-04); operator insight on subagent budgeting as intuitive
-        governance extension
-      note: >-
-        Operator framing: frontier models partner on run-family artifacts and can
-        set meaningful values; self-imposed limits on workbooks ("fox in the hen
-        house") are acceptable and may be a good governance pattern. Subagent
-        budget delegation is the natural next step once parent-level budgets are
-        established.
-    notes: >-
-      Director topology evidence was consumed and did not justify a budget
-      contract. Retain only as a conditional, low-ceremony follow-on for
-      coordinator_judgment delegation.
-
-  - id: fw_20260619_02
-    title: Reduce git permission-prompt friction (atomic invocation convention + git rebase allowlist)
-    domain: operations
-    target_repo: both
-    source_workbook: >-
-      ai_ops/90_Sandbox/ai_workbooks/scratchpad_stop_approvals_2026-06-12.md
-    completion_workbook: null
-    proposed_workbook: null
-    scope: >-
-      Reduce permission-prompt friction for routine git work. Two causes observed
-      2026-06-19: (1) agents bundle several commands into one Bash call for
-      efficiency, but the permission matcher keys on the whole command string, so a
-      bundled call (for example "git add ... ; git commit ... ; git push") does not
-      match an atomic Bash(git <verb>:*) allow pattern and prompts even when each
-      verb is individually allowlisted; (2) git rebase is absent from the default
-      allowlist, and divergence integration is routine. Two-part fix: (a) document
-      an atomic single-command git-invocation convention in agent operating
-      guidance (one allowlisted command per Bash call for git mutations) so the
-      allowlist is actually leveraged; (b) add Bash(git rebase:*) to the default
-      permission allowlist template, or split integration into allowlisted steps.
-      Benefits all agents and platforms.
-    priority: medium
-    benefit: medium
-    effort: s
-    readiness: ready
-    risk_if_deferred: low
-    activation_trigger: >-
-      Recurring permission prompts during multi-step git operations (commit/push/
-      rebase) despite the verbs being allowlisted.
-    next_review: 2026-12-15
-    status: planned
-    owner: ai_ops
-    created: 2026-06-19
-    compacted_context:
-      source: >-
-        Observed 2026-06-19 during cross-repo closeouts: bundled git Bash calls and
-        an un-allowlisted git rebase prompted the operator even though commit/push
-        were allowlisted. Operator asked to capture as a cross-agent seed, not a
-        private agent memo.
-      note: >-
-        Pairs with the stop-approvals inventory. The convention half is agent
-        operating guidance; the allowlist half is a settings/template change.
-    notes: >-
-      Seeded from the 2026-06-19 stop-approval correction; applies to any agent
-      doing git work under a permission allowlist.
-      Update 2026-10-23: prompt reduction was deferred for the closeout rework (not a focus
-      of that patch). Levers recorded here for later: allow read-only `git rev-parse`,
-      `git config --get` and read-only `git -C` forms in the settings template while commit
-      and push stay prompt-gated; or change workflow command forms to run read-only commands
-      from the working directory. If git later runs inside approved scripts (see
-      `fw_20261023_01`), the effective per-command prompt gate on commit and push changes and
-      must be decided explicitly. Re-open when the operator makes prompt reduction a goal.
 
   - id: fw_20260716_01
     title: Advanced run-family version resolution and migration automation
@@ -563,89 +435,23 @@ entries:
       At that acceptance checkpoint, landing and receipt-backed registry closeout remained pending; no commit or
       push had been authorized at that time.
 
-  - id: fw_20260721_03
-    title: Remove Director-receipt dependency from run-family adoption handoff
-    domain: governance
-    target_repo: ai_ops
-    source_workbook: >-
-      99_Trash/wb_lead_managed_execution_uplift_01_2026-07-20/wb_lead_managed_execution_uplift_01.md
-    completion_workbook: null
-    proposed_workbook: 99_Trash/wb_run_family_graph_architecture_uplift_01_2026-07-16/governed_repo_adoption_handoff_run_family_graph_01.md
-    scope: >-
-      Candidate C-21, routed out of the lead-managed execution uplift. The
-      governed-repo run-family adoption handoff currently names a Director
-      protocol receipt as an activation condition. Replace that prerequisite
-      with accepted canonical run-family evidence, required consumer validation,
-      and the ordinary approval gates, so a retired experiment does not block a
-      useful adoption path. Do not reopen graph architecture.
-    priority: medium
-    benefit: medium
-    effort: s
-    readiness: ready
-    risk_if_deferred: medium
-    activation_trigger: >-
-      Requestor authorizes the bounded change after its exact source artifact
-      and authority disposition are confirmed.
-    next_review: 2026-12-15
-    status: planned
-    owner: ai_ops
-    created: 2026-07-21
-    notes: >-
-      Routed, not deferred by neglect. Director provenance is retained in
-      decision_ledger.md and log_workbook_run.md; this item removes only the
-      blocking receipt dependency.
-
   - id: fw_20260726_01
-    title: Runprogram wiring audit as a scoped health gate
+    title: Add opt-in static validators to repo health
     domain: validation
     target_repo: both
     source_workbook: >-
       <governed_repo>/90_Sandbox/ai_workbooks/work_program_gis_work_program_01/work_packets/wp_gis_runprogram_thrift_and_resource_audit_01_2026-07-20/wb_gis_runprogram_thrift_and_resource_audit_01.md
     completion_workbook: null
-    proposed_workbook: >-
-      99_Trash/wb_ai_ops_command_surface_uplift_01_2026-09-02/wb_01_health_command_pilot_2026-09-02.md
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      Extend the governed health orchestration so a selected runprogram scope
-      invokes that runprogram's registered static wiring validator before
-      reporting the run-family healthy. The initial reference implementation is
-      `validate_due_diligence_runner_templates.py` in the governed GIS module:
-      it validates RB-1 through RB-6 runner-template presence, mandatory step
-      order, executable resolution, and critical entry/exit handoffs. It must
-      catch the concrete regressions that escaped the 2026-07-24 health sweep:
-      a declared layer-removal profile never called by RB-4, a controller
-      refresh path that cannot overwrite an in-use atlas GeoPackage, missing
-      fetch/presentation-profile inputs, and RB-5 lineage consuming an
-      ambiguous rather than RB-4 live-theme receipt. Generalize the health hook
-      through an explicit validator registration/discovery field; do not
-      hard-code a GIS command into generic ai_ops health logic. The health lane
-      remains read-only: a wiring failure is reported with affected milestone,
-      missing or misordered step, and broken handoff; remediation routes to
-      `/work`. Add negative fixtures for omitted cleanup, wrong seed/override
-      order, missing RB-5 atlas rebuild, and disconnected receipts. Keep this
-      static audit distinct from a materialized live run, QGIS visual review,
-      or project acceptance, which remain downstream execution gates. Expand
-      the registration contract beyond step presence/order: a cartographic
-      runbundle must also prove that each declared reusable style authority is
-      consumed by an application step, that its project mapping covers the
-      declared required compatible roles, and that any apply-time style values
-      are sourced from (or parity-checked against) the same canonical contract
-      used by the validator. The 2026-07-26 seed-project replay exposed both gaps:
-      RB-4 called the seed-transfer tool but its mapping carried only one of
-      seven previously established compatible authorities, and the soil no-data
-      values applied by the tuning helper drifted from the values validated in
-      `cartographic_conventions.yaml`. Report these as wiring/application
-      parity failures, not successful health merely because executables and
-      receipts exist. Negative fixtures must include an under-covered mapping,
-      a style catalog/profile authority that is never consumed, and divergent
-      apply-versus-validate values. Extend the generic registration contract
-      for imagery-dependent runbundles: verify a receipted source is consumed
-      by a local-materialization step, the output raster is bound into every
-      declared imagery theme, and the gate runs before layout/export. Include
-      an asset-neutrality audit for canonical templates/configuration/docs so
-      named seed projects, jurisdiction palettes, layer names, and project
-      paths cannot leak from a seed into reusable runprogram controls. The
-      audit must derive its project identifiers from the governed project root
-      or registered inventory rather than baking those names into ai_ops.
+      Define and implement a generic, opt-in static-validator registration and invocation contract
+      in the existing /health workflow and rb_repo_health_review.md. Each registration names the
+      validator command, applicable repository and scope, expected success/failure contract, and
+      owner. /health runs a registered validator only when the selected scope matches; the report
+      records the command, scope, exit status, and findings, and routes remediation to /work. Keep
+      runprogram/runbundle-specific rules and validator implementations in their consuming
+      repository. Do not add GIS names, assets, project assumptions, or domain-specific checks to
+      ai_ops.
     priority: high
     benefit: high
     effort: m
@@ -656,7 +462,7 @@ entries:
       finding where declared validators and files exist but the build path does
       not apply or hand off the required control.
     next_review: 2026-12-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-07-26
     compacted_context:
@@ -694,45 +500,28 @@ entries:
   # to act on. See 00_Admin/logs/log_workbook_run.md for the full record.
 
   - id: fw_20260820_01
-    title: Sweep and reconcile "packet"/work_packets terminology across ai_ops guides
+    title: Align repo-wide workbundle placement terminology
     domain: documentation
     target_repo: ai_ops
     source_workbook: >-
       <governed_repo>/99_Trash/wb_gis_workprogram_migration_prep_01_2026-08-20/wb_gis_workprogram_migration_prep_01_2026-08-20.md
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      `guide_work_programs.md`, `guide_workbooks.md` §3.1, `guide_workflows.md`,
-      `guide_workflow_registries.md`, and `guide_file_placement.md` all currently
-      specify `work_program_<id>/work_packets/` as the required nesting layer for
-      workbundles inside a workprogram (all confirmed still-active, most recently
-      touched 2026-07-16). The operator explicitly directed 2026-08-20 that
-      "work_packet is not an accepted term" and had a governed-repo program's
-      workbundles moved to live flat under the workprogram root instead. This
-      contradicts every guide above, none of which reflect the change despite the
-      operator's expectation that "packet" terminology had already been sought
-      out and fixed repo-wide. `guide_ai_ops_vocabulary.md`'s Legacy->Canonical
-      table only lists two adjacent-but-different deprecations (`wp_*` -> `wb_*`
-      prefix; `ai_work_packets/` -> `ai_workbooks/` top-level directory rename) --
-      it does not address the `work_packets/` container-folder convention at all.
-      Resolve by either (a) updating all five-plus guides to a flat
-      `work_program_<id>/wb_<id>_<date>/` structure and adding `work_packets/` to
-      the vocabulary guide's Legacy->Canonical table, or (b) if the flat structure
-      was only ever meant to be program-local for the one governed-repo program
-      that requested it, explicitly documenting that scoping so future sessions
-      don't treat the current guides as stale. Do not guess which -- confirm
-      operator intent before editing any guide.
+      Correct the repo-wide workbundle placement convention: workbundles are flat children of
+      work_program_<id>/, not nested under work_packets/. Update the six declared ai_ops guidance
+      files consistently and remove placement examples that prescribe the obsolete nesting. The
+      repo-wide choice was approved by the requestor. The guide_workbooks.md write was sequenced
+      behind separate VS035 requestor acceptance, which was granted 2026-12-13; no per-program exception or
+      unrelated workbook terminology changes are in scope.
     priority: medium
     benefit: medium
     effort: m
-    readiness: blocked
+    readiness: ready
     risk_if_deferred: medium
-    activation_trigger: >-
-      Operator confirms whether this is a permanent repo-wide terminology change
-      (update all affected guides) or a one-off program-local exception (document
-      the exception only, no guide change needed).
+    activation_trigger: The requestor approved the repo-wide flat workbundle layout on 2026-12-11 and accepted the separate VS035 result on 2026-12-13; the six-guide correction is authorized in WB02 Phase 3.1.
     next_review: 2026-12-15
-    status: planned
+    status: active
     owner: operator
     created: 2026-08-20
     compacted_context:
@@ -757,38 +546,35 @@ entries:
       fix -- touches multiple canonical guides and needs consistent example
       updates throughout, not a single find-and-replace. The repaired source
       workbook completed a governed-repository terminology migration, but the ai_ops
-      guides still contain active `work_packets/` references; this row remains
-      open pending the permanent-vs-program-local decision.
+      guides still contain active `work_packets/` references. The requestor
+      confirmed the permanent repo-wide flat layout on 2026-12-11 and accepted
+      the VS035 result on 2026-12-13; the six-guide correction is active in WB02
+      Phase 3.1. Keep this row active until the change is reviewed, published,
+      and receipt-closed.
   - id: fw_20260831_01
-    title: Define recoverable and disposable 99_Trash retention lanes
+    title: Correct age-based 99_Trash purge guidance
     domain: operations
     target_repo: both
     source_workbook: null
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      Establish an optional per-repository retention pattern under an existing
-      `99_Trash/` directory that separates recoverable temporary backups from
-      disposable churn, test artifacts, and superseded outputs. Define a
-      stable holding-area convention, required disposition metadata, retention
-      and recovery expectations, cleanup-tool safeguards, and how tracked versus
-      ignored contents are handled. Preserve provenance records where needed;
-      do not treat age alone as permission to delete. Keep reusable definitions,
-      project evidence, and generated outputs classified separately before any
-      item enters a trash lane. Validate the pattern against both ai_ops and a
-      governed repository without requiring every repository to create `99_Trash`
-      when it has no cleanup need.
+      Resolve the specific 99_Trash conflict in guide_repository_structure.md and its direct
+      reference in policy_status_values.md: age-based auto-purge wording conflicts with the existing
+      manual, recoverable archive rule. Correct both to require explicit approved manual purge while
+      preserving provenance and recovery. Do not create retention lanes, schemas, cleanup tools,
+      age-only deletion rules, or change 90_Sandbox cleanup guidance.
     priority: medium
     benefit: high
     effort: m
-    readiness: partial
+    readiness: ready
     risk_if_deferred: medium
     activation_trigger: >-
       A repository cleanup, harvest, closeout, or savepoint session encounters
       mixed temporary artifacts where recovery value and disposable churn are
       not clearly separated, or a cleanup tool is proposed to purge `99_Trash`.
     next_review: 2027-01-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-08-31
     compacted_context:
@@ -806,27 +592,23 @@ entries:
       policies, cleanup scripts, templates, or repository-wide conventions.
 
   - id: fw_20260902_02
-    title: Adjudicate validator warning-to-blocker policy for SEC-AIOPS-020
+    title: Record rule-by-rule validator warning dispositions
     domain: validation
     target_repo: ai_ops
     source_workbook: 99_Trash/wb_ai_ops_security_audit_01_2026-08-14/wb_01_ai_ops_security_audit_plan_2026-08-14.md
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      Evaluate whether VS029, VS032, and the hardcoded warning rules
-      VS007/008/012/013/014/017 should remain advisory or become blocking.
-      Re-derive each rule's failure mode, affected artifact class, false-
-      positive and remediation cost, external-repository portability, and
-      required negative fixtures. Promote only rules with demonstrated
-      security or governance impact and a clear fail-closed contract; leave
-      descriptive, placement, or onboarding guidance as warnings unless the
-      design proves that a clean result must be blocked. Preserve the existing
-      VS025/VS033 error promotion and avoid changing severity merely to make
-      the current repository green.
+      Record a rule-by-rule disposition for VS029, VS032, and warning rules VS007, VS008, VS012,
+      VS013, VS014, and VS017. For each rule, identify its consumer, failure impact, false-positive
+      and remediation cost, portability, current severity, and decision. Remove VS013 because VS016
+      already errors when repo_structure.txt is missing or stale. Keep every other warning advisory;
+      promote none without demonstrated material security/governance impact and a clear fail-closed
+      contract.
     priority: medium
     benefit: high
     effort: m
-    readiness: partial
+    readiness: ready
     risk_if_deferred: medium
     activation_trigger: >-
       A future audit, validator redesign, or external-repository adoption
@@ -834,7 +616,7 @@ entries:
       execution, or new evidence shows a warning-only rule permits a material
       security or governance failure to proceed.
     next_review: 2026-12-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-09-02
     compacted_context:
@@ -850,54 +632,6 @@ entries:
       Proposal seed only. Requires a scoped validator-governance workbook,
       rule-level evidence, changed-file-shape fixtures, and independent review
       before any canonical validator code or severity configuration changes.
-
-  - id: fw_20261015_01
-    title: Add repository-contained outside-write detection to /health
-    domain: validation
-    target_repo: both
-    source_workbook: null
-    completion_workbook: null
-    proposed_workbook: null
-    scope: >-
-      Extend the repo-wide `/health` workflow with a read-only, machine-readable
-      outside-write check that consumes the repository's declared containment
-      policy and escape-root signatures. The check must establish a scoped time
-      window and repository root, detect recent writes to OS temp, scratch,
-      unexpected sibling, and user-settings locations, distinguish expected
-      declared exceptions from unexplained writes, and report paths and
-      timestamps without deleting or moving anything. Define a stable receipt
-      schema, false-positive handling, external-repository portability,
-      cleanup handoff, and focused positive/negative fixtures. Preserve the
-      existing local contained-temp assertions; this item complements them at
-      repo-health scale and must not claim that an empty result proves absence
-      of historical writes outside the observation window.
-    priority: high
-    benefit: high
-    effort: m
-    readiness: partial
-    risk_if_deferred: high
-    activation_trigger: >-
-      The next `/health` command uplift, adoption of ai_ops containment rules
-      by an external repository, or a new incident/evidence showing agent or
-      tool output outside the declared workspace root.
-    next_review: 2026-11-15
-    status: planned
-    owner: ai_ops
-    created: 2026-10-15
-    compacted_context:
-      source: >-
-        P2 closeout-security execution identified that outside-write evidence
-        currently exists as contained test assertions and scoped probes rather
-        than a repo-wide health capability.
-      note: >-
-        This entry is self-contained and remains actionable if the originating
-        security workbundle is archived. It is a follow-on design/implementation
-        item, not evidence that the current P2 gate or a future health run has
-        already passed.
-    notes: >-
-      Requires a Level-3+ ai_ops workbook, current containment-policy review,
-      external-repository compatibility analysis, and independent crosscheck
-      before canonical health or validator surfaces are changed.
 
   - id: fw_20261018_01
     title: Parked closeout security gate rework and post-landing cost measurement
@@ -928,8 +662,8 @@ entries:
       Five real closeouts have run on the existing gate and the measurements
       are recorded, or a real incident shows the existing gate was bypassed
       by accident.
-    next_review: 2026-12-01
-    status: planned
+    next_review: 2027-01-15
+    status: deferred
     owner: ai_ops
     created: 2026-10-18
     compacted_context:
@@ -1003,19 +737,15 @@ entries:
     target_repo: ai_ops
     source_workbook: null
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      Define and implement closeout-security behavior for governed repositories that lack a
-      target closeout-security policy or installed enforcement hook. The current pre-pass rejects
-      the explicitly documented `deterministic_admission` mode when the active policy does not
-      enable it, leaving the operator to bypass the gate manually even though the target
-      repository has no policy or hook to enforce. Either admit deterministic admission under a
-      clearly bounded target-policy-missing mode or provide a first-class operator waiver that
-      records the exact scope, approval reference, disposition, and commit trailer. Distinguish
-      the target repository policy from the ai_ops policy, preserve reviewer-read admission where
-      a target policy or hook exists, and align the workflow, config, pre-pass, receipt validator,
-      and focused tests. Do not solve the problem by silently weakening the gate or mutating a
-      target repository's config as an undocumented workaround.
+      Add an approval-bound disposition for a known closeout pre-pass candidate in reviewer-read
+      receipts. Bind each disposition to the exact candidate path and file digest, the frozen
+      include-set scope lock, a nonempty resolution rationale, and a verifiable owner-approval
+      reference. Reject missing, mismatched, stale, or unapproved dispositions. Preserve
+      reviewer-read admission whenever the target policy or hook exists; deterministic admission
+      with candidates continues to require a split. Do not create a bypass for repositories with an
+      active target gate.
     priority: high
     benefit: high
     effort: m
@@ -1025,7 +755,7 @@ entries:
       The next closeout of a governed repository without a target policy or hook, or a second
       manual waiver for the same condition.
     next_review: 2026-11-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-10-26
     compacted_context:
@@ -1051,39 +781,22 @@ entries:
 
 
   - id: fw_20261106_01
-    title: Enforce factory/local profile output isolation before /profiles customization
+    title: Block non-factory profile writes to tracked derivatives
     domain: tooling
     target_repo: ai_ops
     source_workbook: 99_Trash/wb_work_workflow_simplification_01_2026-11-03/wb_02_lane_profile_fitness.md
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      Before the first use of `/profiles` customization that can differ from the
-      factory profile, define and enforce a safe factory/local output boundary.
-      The factory source is
-      `02_Modules/01_agent_profiles/base/default_crew.yaml`; the machine-local
-      source is `.ai_ops/local/profiles/active_crew.yaml`. The generator is
-      `00_Admin/scripts/regenerate_profiles.py`. With no explicit profile,
-      `--check` and `--check --tracked-only` validate the factory source. With an
-      explicit local profile, a normal generation run can write the tracked
-      derivative classes `plugins/ai-ops-governance/agents/**`,
-      `02_Modules/01_agent_profiles/generated/**` and `.claude/agents/**` from
-      local content. The observed local source differed from factory content
-      (including `communication_depth: 25` and comments), so a normal run
-      would rewrite 17 tracked derivatives even though the factory tracked-only
-      check remained clean. Choose and implement one bounded control before
-      customized `/profiles` use: either refuse normal writes to tracked roots
-      when an explicit local source differs from factory, or write local
-      derivatives only to an exact ignored output root with a named runtime
-      consumer. Preserve the factory derivative invariant, document the source
-      and consumer boundary, add focused positive and negative checks, and
-      verify that a valid local customization leaves factory-tracked hashes
-      unchanged. Do not use this item to redesign lanes, retire fields, adopt
-      EGM, or edit unrelated canonical workflows.
+      Before /profiles customization, refuse normal generation from any explicitly selected profile
+      source whose bytes differ from the factory default, because the generator writes tracked factory
+      derivatives. Preserve factory-source --check and --tracked-only behavior; permit no-write
+      --dry-run and --check for alternate sources. Refuse before any output directory is created or
+      derivative is written. Do not create a new ignored runtime output root without a consumer.
     priority: high
     benefit: high
     effort: m
-    readiness: partial
+    readiness: ready
     risk_if_deferred: high
     activation_trigger: >-
       This item must be completed or explicitly re-approved with a safe output
@@ -1091,7 +804,7 @@ entries:
       do not run normal generation with an explicit local profile; use a local
       no-write dry-run and factory-source `--check` or `--check --tracked-only`.
     next_review: 2026-12-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-11-06
     compacted_context:
@@ -1145,7 +858,7 @@ entries:
       shows that a completed/deprecated artifact was removed without a valid
       final receipt binding.
     next_review: 2027-01-15
-    status: planned
+    status: deferred
     owner: ai_ops
     created: 2026-11-06
     compacted_context:
@@ -1162,70 +875,28 @@ entries:
       closeout receipt as the authority and leave the current status guard in
       place until a separately approved preflight is implemented and tested.
 
-  - id: fw_20261106_03
-    title: Validate material-delegation topology contract semantics
-    domain: validation
-    target_repo: ai_ops
-    source_workbook: 99_Trash/wb_work_workflow_simplification_01_2026-11-03/remediation_report_wb1_expanded_scope_2026-11-06.md
-    completion_workbook: null
-    proposed_workbook: null
-    scope: >-
-      Add a separate contract test for the workbook body
-      `## Execution Topology Contract` and its material-delegation applicability
-      trigger. The test must prove that a material delegation run has a complete
-      and coherent lead lane, task brief, spawn criteria, handoff/evidence rules,
-      and stop conditions, while a non-material run may rely on the validated
-      frontmatter fields. Keep VS024 limited to frontmatter routing vocabulary
-      and shape; do not silently turn it into a semantic delegation engine or a
-      full model-profile selector. Add positive, missing-section, malformed-body,
-      and non-material applicability fixtures, with an explicit reviewer-versus-
-      validator boundary in the structure spec and workbook guide.
-    priority: medium
-    benefit: medium
-    effort: m
-    readiness: deferred
-    risk_if_deferred: medium
-    activation_trigger: >-
-      Repeated material-delegation reviews find malformed or missing topology
-      contracts, or the requestor authorizes semantic topology enforcement as a
-      separate validation scope.
-    next_review: 2027-01-15
-    status: planned
-    owner: ai_ops
-    created: 2026-11-06
-    compacted_context:
-      source: >-
-        R-07 of remediation_report_wb1_expanded_scope_2026-11-06.md from the
-        expanded-scope alignment remediation.
-      note: >-
-        Self-contained. The current validator boundary is intentional:
-        frontmatter is machine-checked and the material body is reviewer-checked.
-        This row is the only route for a later semantic contract test.
-    notes: >-
-      Do not expand VS024 during closeout. Any implementation must retain the
-      material-delegation trigger and avoid imposing the expanded body on
-      single-agent or otherwise non-material workbooks.
-
   - id: fw_20261204_01
-    title: Finish the shared validator engine rollout where a local engine copy still runs in CI
+    title: Finish the shared validator engine rollout in its governed CI consumer
     domain: validation
     target_repo: both
     source_workbook: 99_Trash/wb_agent_overhead_thrift_audit_01_2026-11-15/wb_workbook_enforcement_engine_01.md
     completion_workbook: null
-    proposed_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
     scope: >-
-      One governed repo's CI still runs its own copy of validate_repo_rules.py.
-      Move that CI job to the shared engine in ai_ops, then retire the local
-      engine copies and ai_ops/00_Admin/scripts/sync_validator_baseline.py.
+      After VS035 acceptance and publication of the shared engine to the consumer branch, migrate
+      only the consumer CI job to the shared validator, retarget its validator references/tests,
+      retire the local validator copies and ai_ops baseline sync, then verify the resulting CI. The
+      CI edit remains blocked until both dependencies clear; commit and push are separate requestor
+      gates.
     priority: medium
     benefit: medium
     effort: s
-    readiness: ready
+    readiness: blocked
     risk_if_deferred: medium
-    activation_trigger: >-
+    activation_trigger: VS035 is accepted and the shared engine is available on the governed consumer branch; the requestor has separately authorized the protected CI edit.
       The requestor places the CI edit (a protected path) or schedules it.
     next_review: 2027-01-15
-    status: planned
+    status: active
     owner: ai_ops
     created: 2026-12-04
     compacted_context:
@@ -1265,3 +936,42 @@ entries:
       string match, not proof the hook runs. Added 2026-12-07 from a closeout
       review: the engine ignores an unrecognised rule setting without a message,
       so a misspelled paths key leaves that rule running on nothing.
+
+  - id: fw_20261212_03
+    title: Close two gaps in a governed repository's identity commit check
+    domain: security
+    target_repo: governed_repo
+    source_workbook: >-
+      <governed_repo>/90_Sandbox/ai_workbooks/wb_operator_identity_scrub_draft_2026-11-02.md
+    completion_workbook: null
+    proposed_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+    scope: >-
+      In the governed repository's identity-hygiene validator: (1) the staged-diff reader
+      treats an added line beginning with two plus signs and a space as a file header and
+      skips the rest of that file, and it reads nothing from files whose names git quotes;
+      recognise headers only outside hunks and fix the diff prefix and path-quoting options.
+      (2) The output mask substitutes only in raw text, so an encoded identity value inside a
+      file name prints unmasked. Add tests for each.
+    priority: low
+    status: active
+    effort: S
+    readiness: ready
+    risk_if_deferred: >-
+      The commit-time check can pass added text it did not read. The full-repository scan is
+      not affected, and no tracked file name was quoted on 2026-12-12.
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-12'
+    benefit: >-
+      The commit hook checks every added line and never prints an identity value.
+    activation_trigger: >-
+      The next change to that validator, a tracked file name that git quotes, or an explicit
+      requestor request.
+    compacted_context: >-
+      Raised by the closeout security review on 2026-12-12. The first gap was reproduced with
+      invented input; the second was not reproduced. The requestor explicitly activated the
+      item for WB02 on 2026-12-12; implementation is bounded to the governed repo's validator
+      and focused tests.
+    notes: >-
+      Requestor authorized implementation in WB02 on 2026-12-12; no commit or push is
+      authorized.

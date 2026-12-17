@@ -215,6 +215,31 @@ class CloseoutPacketContractTests(unittest.TestCase):
                 publication_preflight_path=evidence,
             )
 
+    def test_builder_preserves_and_validates_provider_evidence(self) -> None:
+        (self.repo / "existing.txt").write_text("changed\n", encoding="utf-8")
+        evidence = self.repo / "publication-preflight.yaml"
+        preflight = BUILDER._fixture_publication_preflight("main")
+        preflight["provider_evidence"] = {
+            "repository": "owner/repo",
+            "source": "authenticated connector",
+            "observed_at": "2026-12-16T00:00:00+00:00",
+            "snapshot_sha256": "a" * 64,
+        }
+        evidence.write_text(yaml.safe_dump(preflight), encoding="utf-8")
+        packet = BUILDER.build_packet(
+            self.repo, ["existing.txt"], "provider evidence", self.repo / "packets",
+            publication_preflight_path=evidence,
+        )
+        data = yaml.safe_load(packet.read_text(encoding="utf-8"))
+        self.assertEqual(data["publication_preflight"]["provider_evidence"], preflight["provider_evidence"])
+        preflight["provider_evidence"]["snapshot_sha256"] = "invalid"
+        evidence.write_text(yaml.safe_dump(preflight), encoding="utf-8")
+        with self.assertRaisesRegex(BUILDER.PacketError, "snapshot_sha256"):
+            BUILDER.build_packet(
+                self.repo, ["existing.txt"], "invalid provider evidence", self.repo / "packets",
+                publication_preflight_path=evidence,
+            )
+
     def test_builder_rejects_mistyped_closeout_security_trailer(self) -> None:
         (self.repo / "existing.txt").write_text("changed\n", encoding="utf-8")
         receipt_dir = self.repo / ".ai_ops" / "local" / "closeout_security"
