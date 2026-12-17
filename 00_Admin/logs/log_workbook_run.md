@@ -1485,3 +1485,234 @@ future_work_completion:
   403, and no feature branch had yet been authorized. The later signed-in
   GitHub check and route exception are recorded above. No commit or push has
   occurred.
+
+### Future-work completion receipt: 41a3f250-522b-4f84-a997-9ce3a04971bd
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260716_02
+  run_id: 41a3f250-522b-4f84-a997-9ce3a04971bd
+  status: success
+  exit_code: 0
+  scope_sha256: e75bac725750e54abab91882ebb30522318ebe6e1d5ccaad4a818bd139837274
+  completion_artifact_sha256: 018de9c4470fb1229390ea0b0371e95d082a10d0f205b29d02cd5fc1b6b7f2fe
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_vs035_active_gate_contract_01_2026-12-10.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 8074756f088ed1ed9a9e6f0258a1f902f91df9c37613aac250e13cf09676fd8f
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 65cb4847-31ef-4791-879d-d78cc685f8fe
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260726_01
+  run_id: 65cb4847-31ef-4791-879d-d78cc685f8fe
+  status: success
+  exit_code: 0
+  scope_sha256: f7dd7a11946ed33bfd77536b4af7e4af22c3d460256026d404a4dd2e1331f39f
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 3f616e74cc2c6dcf16d101394383361ce9ed912affed943fb4b31f877b61cebe
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 98ea688f-0aea-4212-99a4-b3937a4450aa
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260820_01
+  run_id: 98ea688f-0aea-4212-99a4-b3937a4450aa
+  status: success
+  exit_code: 0
+  scope_sha256: 4c107a35a96b4d4a5ff307024352a4558f934fda2f621620f6fe61dbf06d355c
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 2f5a4f13c9a70bf0d0961cbe56848df54077ac400c17c9016baaf8c7d6951c85
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 440408c5-debb-4197-9af3-fbf3f03706af
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260831_01
+  run_id: 440408c5-debb-4197-9af3-fbf3f03706af
+  status: success
+  exit_code: 0
+  scope_sha256: 707a8619aafd67e140fbaa24193fb2653d5aba5135f1b6f79765a0bb23d959fb
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 4f02b908b567664e0321acbfeab67611faf3e32e3245d71d166102fa2ad93cb1
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 835cb2b2-8d9b-46f9-b75b-983044a4e915
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260902_02
+  run_id: 835cb2b2-8d9b-46f9-b75b-983044a4e915
+  status: success
+  exit_code: 0
+  scope_sha256: 5dbd9930413cdce04286e6ee277b06a1cf22294784da0c4d1d5c3dbec31f22c9
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 3672e1f7f342589d44fdc908f0645c9a00f742a5159ffe7b0c7ffbe757e565ee
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 88fd40dd-d515-4b5b-b3ca-3a003e1c6627
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261026_01
+  run_id: 88fd40dd-d515-4b5b-b3ca-3a003e1c6627
+  status: success
+  exit_code: 0
+  scope_sha256: 5bd8db0202553282b09c6a12e88461b60a3504ccb99fcf01eca4962d96de868d
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 2df0c978194c8b4fb9212364456ad15100fc97994a80c3a80b44f1a49859f2ae
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 3ea0417f-08e2-4825-934f-75bb1353dfe2
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261106_01
+  run_id: 3ea0417f-08e2-4825-934f-75bb1353dfe2
+  status: success
+  exit_code: 0
+  scope_sha256: 93176f5df5b923b1fe2c19fb47b9e88e7291c21128cf625c7d903536e9bdc507
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 7114708de9f5830ef5ed59d2d1bce37d4f7c81f149c4e3a9c44aa28e9fce357d
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: ae496cff-232f-4349-a39f-60e5a4249fcb
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261204_01
+  run_id: ae496cff-232f-4349-a39f-60e5a4249fcb
+  status: success
+  exit_code: 0
+  scope_sha256: d0f6d631c5c9d2c4c05e7b0bffbd3ed9ab59d5dba3ede9449abf3b896f7fa0ca
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: dea0135f07973332d769c689517a9bf4bae6aeb9491b689eed923b2119de8e3c
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261211_01
+  run_id: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
+  status: success
+  exit_code: 0
+  scope_sha256: 68abb302b6c0bc44459b7d7bd856fb72bf70bc97fceab2c70a0421dc1e85e132
+  completion_artifact_sha256: b9c17c7e0e00518720d3445a7fdc2b8dfdcf77e74be61b7c205959e69a245d44
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 7a74941acf066243df77f94d4cb3439e08c6109556342449d60a3107e6425285
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 165948e8-f6f4-4995-bf83-eae8daa498c8
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261212_03
+  run_id: 165948e8-f6f4-4995-bf83-eae8daa498c8
+  status: success
+  exit_code: 0
+  scope_sha256: 85acae680a19ad93d4c8a036b9d237d9ae9a4b240548ba4fd5af40f444970f94
+  completion_artifact_sha256: b8ef13428d638e3abcae300338d35638400f09582768c86432770fc22fa6d251
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_02_current_value_future_work.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 40127e9bfa7799055178a4fb95aaf77129ab32276579d079ec770635f5a884e7
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: fe17574c-cd95-4240-8247-0c4d51b7697d
+
+```yaml
+future_work_completion:
+  registry_id: fw_20260716_02
+  run_id: fe17574c-cd95-4240-8247-0c4d51b7697d
+  status: success
+  exit_code: 0
+  scope_sha256: c93bd6e135dbf54bc2bad062dc286e38088dd4b52e0fad7a07ccb984f826b027
+  completion_artifact_sha256: 018de9c4470fb1229390ea0b0371e95d082a10d0f205b29d02cd5fc1b6b7f2fe
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_vs035_active_gate_contract_01_2026-12-10.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 6db24ed876316a4307025c32929c4a665f9021f13fc656d30bc454ecb5abc0a0
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
+  review_provenance: independent
+```
