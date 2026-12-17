@@ -361,9 +361,19 @@ requires a new approval.
 
 For each move record tracked state, ignore evidence, SHA-256, collision and
 active-reference checks, retention class, approval, recovery owner, and cleanup
-dependency. If a tracked source would become local-only under an ignored
-destination, stop before moving it. A future-work receipt handoff defers the
-archive decision until receipt synchronization and final workbook status.
+dependency. A future-work receipt handoff defers the archive decision until
+receipt synchronization and final workbook status.
+
+For receipt-bound files, preserve the original receipt and record each source,
+destination and receipt-bound SHA-256 in the destination group's
+`receipt_relocation.yaml` (version 1.0.0, `entries` list). A group is the
+workbundle directory name or the standalone workbook stem under `99_Trash/`.
+The verifier accepts an archived file only when the original is absent and its
+bytes match the receipt and the manifest. Keep the manifest with the archive.
+Retain originals only for live dependencies that cannot be relocated safely.
+For tracked sources, ensure the archived destination and relocation manifest
+are included in the approved Git publication before removing the durable
+original from Git. Stop if the destination would become local-only.
 
 In this workflow, the `existing container-completion decision` is the decision
 that completes the selected workbook or containing workbundle; it is separate

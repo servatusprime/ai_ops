@@ -2,6 +2,8 @@
 title: "VS035 R-6 contract and active review pause"
 id: wb_vs035_active_gate_contract_01
 status: active
+execution_status: completed
+completion_state: ready_for_receipt
 license: Apache-2.0
 version: 0.1.0
 created: 2026-12-10
@@ -93,6 +95,7 @@ Placement decision echo: Create this standalone Level-4 workbook because the req
 This workbook sits on the Commitment axis and points to the Execution validator, Verification evidence and Meta guidance it coordinates. Quality review uses Clarity, Thrift, Context and Governance. Reusing the existing queue and blocking review report keeps the change legible to CSCC agents without adding a workflow or treating an agent report as operator approval.
 
 Authorized execution boundaries:
+
 - Implement in the shared ai_ops validator and its existing fixture runner.
 - Document the active-gate metadata in the canonical workbook spec, authoring guide and generic template.
 - Bind this workbook to fw_20260716_02 and register it in local work state.
@@ -235,3 +238,29 @@ The requestor accepted the VS035 result: “You have VS035 acceptance. Proceed
 with Phase 3.” This clears the acceptance prerequisite for WB02 Phase 3.1. It
 does not bind `completion_workbook`, create a completion receipt, or authorize
 commit/push; at the 2026-12-13 acceptance checkpoint, landing remained separately gated.
+
+### Resume delta — 2026-12-16, PR #42 reconciliation
+
+The 2026-12-13 acceptance and historical pending-landing notes remain recorded.
+PR #41 (`b2b2f8a`) landed the contract documentation and registry changes;
+PR #42 (`fde5e56`) narrows VS035 active-state enforcement. The current
+committed checkout tree matches origin/main. The remaining checks are focused
+VS035 validation and receipt-backed registry reconciliation. Active-gate
+evidence records a blocker and grants no owner authority. Preserve unrelated
+working changes and leave publication to explicit approval.
+
+### Landing reconciliation — 2026-12-16
+
+PR #41 (b2b2f8a) landed the accepted workbook, contract documentation,
+template and registry binding. PR #42 (fde5e56) subsequently narrowed VS035
+for ordinary active workbooks while retaining declared-gate validation and
+strict completion claims. The active-gate record remains a blocker and grants
+no owner authority. Sol's focused completion review is recorded in
+`90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md`.
+
+The current ai_ops validator passes with 18 existing VS022 warnings; the
+workspace WorkOps target passes with five existing VS024 warnings. The fixture
+runner completed with expected results and host-dependent reparse cases skipped.
+The separate re_stack shared-engine rollout remains open. Execution is complete
+and ready for a HEAD-bound completion receipt. The registry entry remains active
+until that transaction is separately admitted. No commit or push is authorized.

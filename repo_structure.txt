@@ -317,6 +317,7 @@
 |   |   |-- test_governance_seed_contracts.py
 |   |   |-- test_graph_artifact_closure.py
 |   |   |-- test_guard_workspace_writes.py
+|   |   |-- test_receipt_archive_relocation.py
 |   |   |-- test_release_quality_gate.py
 |   |   |-- test_resolve_publication_checks.py
 |   |   |-- test_run_family_graph.py
@@ -448,9 +449,6 @@
 |       +-- tests/
 |           |-- .gitkeep
 |           +-- test_template_module_smoke.py
-|-- 90_Sandbox/
-|   +-- ai_workbooks/
-|       +-- wb_vs035_active_gate_contract_01_2026-12-10.md
 |-- AGENTS.md
 |-- CHANGELOG.md
 |-- CLAUDE.md
