@@ -1,9 +1,9 @@
 ---
 title: Guide: File Placement (ai_ops)
-version: 0.2.4
+version: 0.2.5
 status: active
 license: Apache-2.0
-last_updated: 2026-03-14
+last_updated: 2026-12-13
 owner: ai_ops
 ---
 
@@ -176,7 +176,9 @@ Work-family containers:
 
 - Workbundle (group of workbook + companion artifacts):
   `90_Sandbox/ai_workbooks/wb_<id>_<YYYY-MM-DD>/`
-  or `.../work_program_<id>/work_packets/wb_<id>_<YYYY-MM-DD>/`.
+  or, as a direct child of a Workprogram,
+  `90_Sandbox/ai_workbooks/work_program_<id>/wb_<id>_<YYYY-MM-DD>/`.
+  Do not add an intermediate container directory.
 - Workprogram (program-level work-family coordination):
   `90_Sandbox/ai_workbooks/work_program_<id>/`.
 - Sequencing surfaces: the work-family execution spine for workprograms and the

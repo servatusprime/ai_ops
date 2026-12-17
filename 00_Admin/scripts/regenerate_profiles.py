@@ -1410,6 +1410,26 @@ def main() -> int:
         print(f"[FAIL] {exc}")
         return 1
 
+    if not args.dry_run and not args.check:
+        factory_profile_path = repo_root / "02_Modules" / "01_agent_profiles" / "base" / "default_crew.yaml"
+        try:
+            factory_profile_path = _assert_profile_input(
+                factory_profile_path, repo_root, "factory profile source"
+            )
+            factory_profile_bytes = factory_profile_path.read_bytes()
+            selected_profile_bytes = profile_path.read_bytes()
+        except (OSError, ValueError) as exc:
+            print(f"[FAIL] Cannot establish the factory profile baseline: {exc}")
+            return 1
+        if selected_profile_bytes != factory_profile_bytes:
+            print(
+                "[FAIL] Refusing normal generation from a profile that differs from "
+                "the factory source because this command writes tracked factory derivatives. "
+                "Use --dry-run or --check to inspect it; only the factory source may write "
+                "tracked derivatives."
+            )
+            return 1
+
     agents_dir = repo_root / "plugins" / "ai-ops-governance" / "agents"
     if not agents_dir.exists():
         print(f"[FAIL] Output directory missing: {agents_dir}")
@@ -1595,8 +1615,6 @@ def main() -> int:
     # These are lean downstream outputs derived from plugin profiles.
     # Coordinator is intentionally absent (lead lane; no worker profile file).
     native_agents_dir = repo_root / ".claude" / "agents"
-    if not args.dry_run:
-        native_agents_dir.mkdir(parents=True, exist_ok=True)
     for role_name, spec in ROLE_SPECS.items():
         slot_data = profile["subagents"].get(role_name, {})
         rider = slot_data.get("rider", "")

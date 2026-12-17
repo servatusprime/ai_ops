@@ -150,13 +150,6 @@ rules:
         - scope
         - priority
         - created
-  - id: VS013
-    enabled: true
-    paths:
-      - repo_structure.txt
-    params:
-      severity: warning
-      must_exist: true
   - id: VS014
     enabled: true
     paths:

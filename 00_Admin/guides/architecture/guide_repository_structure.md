@@ -1,9 +1,9 @@
 ---
 title: Guide: Repository Structure (ai_ops)
-version: 0.2.3
+version: 0.2.4
 status: active
 license: Apache-2.0
-last_updated: 2026-07-07
+last_updated: 2026-12-12
 owner: ai_ops
 ---
 
@@ -32,7 +32,7 @@ descriptive and instructional -- not a technical specification.
 01_Resources -> shared templates and reference data
 02_Modules -> provides reusable capabilities
 90_Sandbox -> temporary workbundles and experiments (gitignored)
-99_Trash   -> quarantine and purge (gitignored)
+99_Trash   -> quarantine; approved manual purge only (gitignored)
 ```
 
 **Summary:** The ai_ops core distribution ships three tracked directories (`00_Admin`, `01_Resources`,
@@ -81,7 +81,7 @@ template.
 | **01_Resources** | Global, read-only library of authoritative data and templates. | `<domain_core>/`, `data_sources/`, `templates/`, `guides/`, `prompts/`, `licenses_disclaimers/`, `regulations/` | Never modify files here directly. Copy or reference them inside projects or modules. Keep temporary examples in sandbox workbundles. Use `licenses_disclaimers/` only when outward-facing artifacts need reusable legal/disclaimer text. |
 | **02_Modules** | Reusable capabilities that can be applied across many tasks/repos. | `/docs/`, `/src/`, `/templates/`, `/tests/`, `/examples/`, `/exports/`, `/archive/`, `/metadata/` | Add new modules by copying the template structure. Module specs live in `docs/specs/`. Keep code and prompts versioned within the module. Each module must include `metadata/module.yaml` to declare IDs, owners, dependencies, and interfaces. Modules must not contain live database files or PostgreSQL data directories; they connect to external databases using configuration and environment variables as described in `00_Admin/guides/authoring/guide_python_authoring.md` and `00_Admin/guides/tooling/guide_environment_setup.md`. |
 | **90_Sandbox** | Temporary workspace for experiments, prototypes, and work-family containers. | `ai_workbooks/`, workbundles/workprograms, and scratch files. | Auto-clean items older than ~14 days. Never store production data here. |
-| **99_Trash** | Quarantine area for staged deletions. | Deleted or deprecated files awaiting purge. | Auto-purge items older than ~30 days. Nothing runs from this folder. |
+| **99_Trash** | Quarantine area for staged, recoverable deletions. | Deleted or deprecated files awaiting an approved disposition. | Purge only through an explicit, scoped manual cleanup that preserves required provenance and recovery evidence. Age alone never authorizes deletion. Nothing runs from this folder. |
 <!-- markdownlint-enable MD013 -->
 
 ### 3.0.1 Optional Patterns for Governed Repos
@@ -208,7 +208,7 @@ Guidelines:
 01_Resources -> shared templates and reference data (consumed by Modules + workflows)
 02_Modules   -> provides reusable capabilities (profiles, environments, config)
 90_Sandbox   -> temporary workbundles and experiments (gitignored)
-99_Trash     -> quarantine and purge (gitignored)
+99_Trash     -> quarantine; approved manual purge only (gitignored)
 ```
 
 ---
@@ -244,7 +244,7 @@ delivery artifacts use stable domain/export names. See
 | Area       | Task                                                      | Frequency  | Owner                           |
 | ---------- | --------------------------------------------------------- | ---------- | ------------------------------- |
 | Sandbox    | Auto-delete files older than 14 days                      | Weekly     | Local task or PowerShell script |
-| Trash      | Purge after 30 days                                       | Monthly    | Automated or operator-led       |
+| Trash      | Scoped manual purge; preserve recovery and provenance.    | As needed  | Repository Owner                |
 | Backups    | Rotate SQL dumps, compress weekly, verify monthly restore | Continuous | Admin/Agent                     |
 | Admin Docs | Review and update guides, runbooks, and conventions       | Quarterly  | Repository Owner                |
 | Modules    | Update specs and templates with version bump              | As needed  | Module Maintainer               |

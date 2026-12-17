@@ -24,7 +24,7 @@ manifest_output_count: 65
 workflows:
 - workflow: ai_ops_setup
   source: .ai_ops/workflows/ai_ops_setup.md
-  source_sha256_12: 768c4233c572
+  source_sha256_12: a4acb1e6343d
   description: Run ai_ops setup scripts for skills, commands, and supported instruction
     surfaces
   outputs:
@@ -176,7 +176,7 @@ workflows:
     sha256_12: 23c3ff9cb411
 - workflow: health
   source: .ai_ops/workflows/health.md
-  source_sha256_12: 2abbe26bc6bf
+  source_sha256_12: 1ad52bae3de9
   description: "Run a repo health check\u2014verify the repo is consistent and clean."
   outputs:
   - path: plugins/ai-ops-governance/commands/health.md

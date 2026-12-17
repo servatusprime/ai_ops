@@ -1,10 +1,10 @@
 ---
 title: Runbook: Repo Validator
-version: 1.2.2
+version: 1.3.0
 status: active
 license: Apache-2.0
 created: 2026-01-13
-updated: 2026-03-14
+updated: 2026-12-13
 owner: ai_ops
 related:
   - 00_Admin/configs/validator/validator_config.yaml
@@ -116,27 +116,20 @@ python 00_Admin/scripts/validate_repo_rules.py --config 00_Admin/configs/validat
 See `00_Admin/configs/validator/validator_config.yaml` for planned XR* roadmap
 rules.
 
-## Baseline Sync Helper (ai_ops -> governed repos)
+## Shared Engine Consumer
 
-Use the helper when validator baseline files in a governed repo drift from
-`ai_ops` canonical versions:
-
-```powershell
-python 00_Admin/scripts/sync_validator_baseline.py --targets ../<governed_repo>
-```
-
-Dry-run preview:
+To migrate a governed repository to this shared engine, keep its
+repository-specific validator configuration. CI should check out `ai_ops` and
+the consumer repository as siblings under the GitHub workspace and install the
+pinned Markdownlint package at the workspace root. From the consumer repository
+root, run:
 
 ```powershell
-python 00_Admin/scripts/sync_validator_baseline.py --targets ../<governed_repo> --dry-run
+python ../ai_ops/00_Admin/scripts/validate_repo_rules.py --repo-root . --config 00_Admin/configs/validator/validator_config.yaml
 ```
 
-The helper syncs:
-
-- `00_Admin/scripts/validate_repo_rules.py`
-- `00_Admin/scripts/run_markdownlint.ps1`
-- `00_Admin/configs/validator/validator_config.yaml`
-- `00_Admin/runbooks/rb_repo_validator_01.md`
+Do not copy the engine into the consumer repository. Update its workflow and
+tests to use the sibling engine while preserving the local validator config.
 
 ## VS029: model_profile Field Check (Warning)
 

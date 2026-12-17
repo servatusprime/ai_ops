@@ -1,9 +1,9 @@
 ---
 title: Guide: Workflows
-version: 1.2.1
+version: 1.2.2
 status: active
 license: Apache-2.0
-last_updated: 2026-07-22
+last_updated: 2026-12-13
 owner: ai_ops
 related:
 - ./guide_ai_operations_stack.md
@@ -238,15 +238,17 @@ Related specs for extended enforcement patterns:
   steward home and reference them by stable ID; do not nest flat `rb_*.md`
   under a consuming bundle (see `guide_run_programs.md` File Organization).
 
-- Workbundles live inside a Workprogram when one exists, under
-  `work_program_<program_id>/work_packets/wb_<id>_<YYYY-MM-DD>/`.
-  If no Workprogram exists, workbundles MAY live under
-  `90_Sandbox/ai_workbooks/wb_<id>_<YYYY-MM-DD>/`.
+- Workbundles that belong to a Workprogram's sequence live as direct children
+  under `work_program_<program_id>/wb_<id>_<YYYY-MM-DD>/`; do not add an
+  intermediate container directory.
+- Standalone or operational workbundles MAY remain under
+  `90_Sandbox/ai_workbooks/wb_<id>_<YYYY-MM-DD>/` even when a Workprogram exists,
+  when they keep independent sequencing and status.
 - Workprograms live under `90_Sandbox/ai_workbooks/work_program_<program_id>/`.
 - Runprograms live under `00_Admin/runbooks/run_program_<program_id>/` or
   `02_Modules/<module>/docs/runbooks/run_program_<program_id>/`.
-- Workprograms keep only program-level artifacts at the program root
-  (spec/spine/registry/README). Runprograms keep
+- Workprogram roots contain program-level artifacts (spec/spine/registry/README)
+  and direct-child workbundle directories. Runprograms keep
   `manifest.yaml`/`execution_graph.yaml`/registry/README; they use the execution
   control graph, not a spine.
 
@@ -259,7 +261,7 @@ Naming decision rule:
 
 | If the folder name is... | Artifact |
 | --- | --- |
-| `wb_<id>_<YYYY-MM-DD>/` | Workbundle (single-run container; may be nested) |
+| `wb_<id>_<YYYY-MM-DD>/` | Workbundle (single-run container; standalone or direct Workprogram child) |
 | `work_program_<program_id>/` | Workprogram (multi-workbook coordination) |
 
 ## Operational Workbundle Boundaries
@@ -272,7 +274,7 @@ independent status and scope.
 
 | Aspect | Workprogram Workbundles | Operational Workbundles |
 | --- | --- | --- |
-| Location | Inside `work_program_*/work_packets/` | Standalone in `90_Sandbox/ai_workbooks/` |
+| Location | Direct child of `work_program_*/` | Standalone in `90_Sandbox/ai_workbooks/` |
 | Sequencing | Governed by program spine | Independent |
 | Dependencies | May depend on prior milestones | May consume program outputs but not block program |
 | Status tracking | Program registry | Own task.md or README |
@@ -568,7 +570,7 @@ Rule:
 | Scenario | Primary Artifact | Required Companions | Placement |
 | --- | --- | --- | --- |
 | Single execution run | Workbook | Inline Planning Outputs if no plan | `90_Sandbox/ai_workbooks/wb_<id>.md` or workbundle |
-| Workbook needs companions | Workbundle | README + workbook + required companions | `work_program_<id>/work_packets/wb_<id>_<YYYY-MM-DD>/` (or top-level if no program) |
+| Workbook needs companions | Workbundle | README + workbook + required companions | `work_program_<id>/wb_<id>_<YYYY-MM-DD>/` (or top-level if no program) |
 | Reusable procedure | Runbook | Preconditions + postconditions + checklist | `00_Admin/runbooks/rb_<id>.md` |
 | Grouped runbooks | Runbundle | README + `manifest.yaml` + runbooks | neutral `rnb_<bundle_name>/` home (never under a consumer) |
 | Coordinated multi-workbook | Workprogram | Workbook Planning Outputs + Spec + Spine + Registry + README | `90_Sandbox/ai_workbooks/work_program_<program_id>/` |

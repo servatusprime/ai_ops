@@ -1,9 +1,9 @@
 ---
 title: Guide: Workflow Registries
-version: 0.1.0
+version: 0.1.1
 status: stub
 license: Apache-2.0
-last_updated: 2026-01-24
+last_updated: 2026-12-13
 owner: ai_ops
 related:
 - ./guide_workflows.md
@@ -84,5 +84,5 @@ Ownership and enforcement:
 <!-- markdownlint-disable MD013 -->
 | Artifact ID | Path | Status | Dependencies | Owner |
 | --- | --- | --- | --- | --- |
-| wb_example_step_01 | 90_Sandbox/ai_workbooks/work_program_example_program/work_packets/wb_example_step_01_2026-01-14/wb_example_step_01.md | stub | none | coordinator |
+| wb_example_step_01 | 90_Sandbox/ai_workbooks/work_program_example_program/wb_example_step_01_2026-01-14/wb_example_step_01.md | stub | none | coordinator |
 <!-- markdownlint-enable MD013 -->
