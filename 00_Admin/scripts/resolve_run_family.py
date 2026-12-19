@@ -109,9 +109,9 @@ def resolve(
             ),
         )
     ]
-    gates = list(dict.fromkeys(
-        gate for edge in resolved_edges for gate in edge["gates"]
-    ))
+    gates: list[Any] = []
+    for edge in resolved_edges:
+        gates.extend(gate for gate in edge["gates"] if gate not in gates)
     lock = {
         "lock_version": "0.1.0",
         "authority": "derived_resolution_evidence",

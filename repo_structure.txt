@@ -321,6 +321,7 @@
 |   |   |-- test_release_quality_gate.py
 |   |   |-- test_resolve_publication_checks.py
 |   |   |-- test_run_family_graph.py
+|   |   |-- test_run_family_order_rules.py
 |   |   |-- test_target_paths.py
 |   |   |-- test_update_artifact_status.py
 |   |   |-- test_validate_repo_rules.py
@@ -382,6 +383,7 @@
 |           |-- run_family_execution_profile_template.yaml
 |           |-- run_family_index_readme_template.md
 |           |-- run_family_manifest_template.yaml
+|           |-- run_family_map_template.md
 |           |-- runbundle_readme_template.md
 |           |-- runprogram_readme_template.md
 |           |-- scratchpad_template.md

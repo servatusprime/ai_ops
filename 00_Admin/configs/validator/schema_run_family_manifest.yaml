@@ -65,6 +65,14 @@ properties:
   gates:
     type: array
     items:
+      $ref: "#/$defs/gate"
+  steps:
+    type: array
+    items:
+      $ref: "#/$defs/step"
+  libraries:
+    type: array
+    items:
       type: string
   idempotency:
     type: object
@@ -88,6 +96,61 @@ allOf:
         consumes:
           maxItems: 0
 $defs:
+  gate:
+    oneOf:
+      - type: string
+        minLength: 1
+      - type: object
+        additionalProperties: false
+        required: [gate, enforced_by]
+        properties:
+          gate: {type: string, minLength: 1}
+          enforced_by:
+            type: object
+            additionalProperties: false
+            minProperties: 1
+            maxProperties: 1
+            properties:
+              step: {type: string, minLength: 1}
+              receipt: {type: string, minLength: 1}
+              operator_stop: {type: string, minLength: 1}
+  when:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [receipt]
+        properties:
+          receipt: {type: string, minLength: 1}
+      - type: object
+        additionalProperties: false
+        required: [parameter, equals]
+        properties:
+          parameter: {type: string, minLength: 1}
+          equals: {}
+      - type: object
+        additionalProperties: false
+        required: [operator_choice]
+        properties:
+          operator_choice: {type: string, minLength: 1}
+  step:
+    type: object
+    additionalProperties: false
+    required: [step_id, route_order, summary]
+    oneOf:
+      - required: [script]
+      - required: [operator_stop]
+    properties:
+      step_id: {type: string, minLength: 1}
+      route_order: {type: integer, minimum: 0}
+      summary: {type: string, minLength: 1}
+      script: {type: string, minLength: 1}
+      operator_stop: {type: string, minLength: 1}
+      when:
+        $ref: "#/$defs/when"
+      gates:
+        type: array
+        items:
+          $ref: "#/$defs/gate"
   consumer_edge:
     type: object
     additionalProperties: false
@@ -124,7 +187,12 @@ $defs:
       gates:
         type: array
         items:
-          type: string
+          $ref: "#/$defs/gate"
+      when:
+        $ref: "#/$defs/when"
+      summary:
+        type: string
+        minLength: 1
       entry_artifacts:
         type: array
         items:
@@ -152,7 +220,8 @@ x-ai-ops-invariants:
   - consumes is authoritative only in this consumer manifest
   - runprogram consumes only runbundle
   - runbundle consumes only runbook
-  - route_order is unique within a consumer
+  - route_order is unique within a consumer and within a Runbook's steps
+  - only a Runbook declares steps and libraries
   - parameter_profile resolves in local parameter_profiles
   - version_constraint may be exact or a comparator range evaluated against the sole resolved provider
   - edge gates, entry and exit artifacts, and idempotency are explicit; retry is explicit when applicable
