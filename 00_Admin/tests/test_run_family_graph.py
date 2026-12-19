@@ -72,6 +72,26 @@ def assert_contained_paths(container: Path, *paths: Path) -> None:
 
 
 class RunFamilyGraphTests(unittest.TestCase):
+    def test_r5_registry_authority_is_configured_not_self_declared(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            registry = root / generator.DEFAULT_TARGETS["registry"]
+            registry.parent.mkdir(parents=True)
+            registry.write_text("generated_by: untrusted/local.py\n", encoding="utf-8")
+            with (
+                mock.patch.object(generator, "render_maps", return_value={}),
+                mock.patch.object(generator, "stale_maps", side_effect=lambda _: []),
+                mock.patch.object(generator, "graph_from_manifests", return_value={}),
+                mock.patch.object(generator, "build_views", return_value={}),
+                mock.patch.object(generator, "check_views", return_value=["registry"]) as check,
+            ):
+                self.assertEqual(generator.stale_order_views(root, []), ["registry"])
+                check.assert_called_once()
+                check.reset_mock()
+                self.assertEqual(generator.stale_order_views(root, [], registry_owner="local"), [])
+                check.assert_not_called()
+                with self.assertRaises(ValueError):
+                    generator.stale_order_views(root, [], registry_owner="unknown")
     def test_vs036_orchestrates_contract_and_drift_checks(self):
         completed = subprocess.CompletedProcess([], 0, stdout="pass", stderr="")
         with mock.patch.object(
@@ -496,6 +516,16 @@ parameter_profiles: {}
         ):
             validator.validate_execution_graph(unknown_node)
 
+        missing_endpoint = load(FIXTURES / "execution_graph_valid.yaml")
+        del missing_endpoint["edges"][0]["from"]
+        with self.assertRaisesRegex(validator.ContractError, "requires nonempty from and to"):
+            validator.validate_execution_graph(missing_endpoint)
+
+        malformed_endpoint = load(FIXTURES / "execution_graph_valid.yaml")
+        malformed_endpoint["edges"][0]["from"] = ["invalid"]
+        with self.assertRaisesRegex(validator.ContractError, "requires nonempty from and to"):
+            validator.validate_execution_graph(malformed_endpoint)
+
         composition_leak = load(FIXTURES / "execution_graph_valid.yaml")
         composition_leak["nodes"][0]["consumes"] = ["something"]
         with self.assertRaisesRegex(
@@ -580,26 +610,10 @@ parameter_profiles: {}
         ):
             validator.validate_execution_graph(critical_missing_control)
 
-        route_ghost = load(FIXTURES / "execution_graph_valid.yaml")
-        route_ghost["routes"][0]["sequence"][0]["node"] = "ghost"
-        with self.assertRaisesRegex(
-            validator.ContractError, "route .* references unknown node: ghost"
-        ):
-            validator.validate_execution_graph(route_ghost)
-
-        bad_depends = load(FIXTURES / "execution_graph_valid.yaml")
-        bad_depends["routes"][1]["depends_on_route"] = "nope"
-        with self.assertRaisesRegex(
-            validator.ContractError, "depends_on_route references unknown route: nope"
-        ):
-            validator.validate_execution_graph(bad_depends)
-
-        dup_route = load(FIXTURES / "execution_graph_valid.yaml")
-        dup_route["routes"][1]["route_id"] = "intake_main"
-        with self.assertRaisesRegex(
-            validator.ContractError, "route_id is duplicated: intake_main"
-        ):
-            validator.validate_execution_graph(dup_route)
+        named_routes = load(FIXTURES / "execution_graph_valid.yaml")
+        named_routes["routes"] = [{"route_id": "legacy"}]
+        with self.assertRaisesRegex(validator.ContractError, "unsupported fields: routes"):
+            validator.validate_execution_graph(named_routes)
 
     def test_execution_graph_nested_parity_rejected(self):
         base = load(FIXTURES / "execution_graph_valid.yaml")
@@ -611,10 +625,6 @@ parameter_profiles: {}
             (lambda d: d["edges"][1]["loop"].__setitem__("foo", "x"), "loop has unsupported"),
             (lambda d: d["edges"][1]["loop"]["on_exceed"].__setitem__("foo", "x"), "on_exceed has unsupported"),
             (lambda d: d["edges"][0].__setitem__("critical", "true"), "critical must be a boolean"),
-            (lambda d: d["routes"][0].__setitem__("foo", "x"), "route .* has unsupported"),
-            (lambda d: d["routes"][0]["sequence"][0].__setitem__("foo", "x"), "step has unsupported"),
-            (lambda d: d["routes"][0].__setitem__("depends_on_route", "intake_main"), "cannot depend on itself"),
-            (lambda d: d["routes"][0]["sequence"][1].__setitem__("order", 1), "duplicate step order"),
         ]
         for mutate, message in cases:
             with self.subTest(message=message):
@@ -743,11 +753,13 @@ parameter_profiles: {}
         first = resolver.resolve(
             graph,
             root_id="runprogram-alpha",
+            variant="standard",
             run_instance_id="test-run-001",
         )
         second = resolver.resolve(
             graph,
             root_id="runprogram-alpha",
+            variant="standard",
             run_instance_id="test-run-001",
         )
         self.assertEqual(first, second)
@@ -771,7 +783,7 @@ parameter_profiles: {}
             ["runbook-shared", "runbundle-shared", "runprogram-alpha"],
         )
         self.assertEqual(
-            lock["selected_route"],
+            [lock["root_consumer_id"]] + [edge["provider_id"] for edge in lock["resolved_edges"]],
             ["runprogram-alpha", "runbundle-shared", "runbook-shared"],
         )
         self.assertTrue(lock["gates"])
@@ -1095,6 +1107,20 @@ parameter_profiles: {}
         self.assertNotIn("promotion_target", manifest["required"])
         self.assertNotIn("promotion_gate", manifest["required"])
         self.assertNotIn("entry_artifacts", manifest["required"])
+        gate = manifest["$defs"]["gate"]
+        self.assertEqual(gate["type"], "object")
+        self.assertEqual(set(gate["required"]), {"gate", "enforced_by"})
+        # R2 requires a mapping even though the shape helper accepts legacy labels.
+        self.assertNotIn("oneOf", gate)
+        self.assertFalse(validator._when_ok({"parameter": "x", "equals": None}))
+        equals = manifest["$defs"]["when"]["oneOf"][1]["properties"]["equals"]
+        self.assertEqual(equals, {"not": {"type": "null"}})
+        script_pattern = manifest["$defs"]["step"]["properties"]["script"]["pattern"]
+        for path in ("../escape.py", "a/../escape.py", "/escape.py", r"C:\escape.py", r"a\..\escape.py"):
+            self.assertIsNone(re.fullmatch(script_pattern, path))
+            self.assertFalse(validator.is_repo_relative(path))
+        self.assertIsNotNone(re.fullmatch(script_pattern, "scripts/run.py"))
+        self.assertIn("else", manifest["allOf"][0])
         self.assertTrue(
             validator.ARTIFACT_REQUIRED <= set(manifest["required"])
         )
@@ -1268,6 +1294,183 @@ parameter_profiles: {}
                 )
             self.assertEqual(run.call_count, 0, bad)
             self.assertEqual(len(errors), 1, bad)
+
+
+class RunFamilyOrderAndLockTests(unittest.TestCase):
+    def test_live_lock_detects_source_and_binding_changes(self):
+        with contained_temporary_directory() as directory:
+            root = Path(directory)
+            ids = [("program", "runprogram"), ("bundle", "runbundle"), ("book", "runbook")]
+            paths = []
+            for name, kind in ids:
+                folder = root / "00_Admin" / "runbooks" / name
+                folder.mkdir(parents=True)
+                home = folder / "README.md"
+                home.write_text(f"# {name}\n", encoding="utf-8")
+                manifest = {
+                    "manifest_version": "0.2.0", "artifact_id": name, "artifact_kind": kind,
+                    "canonical_home": home.relative_to(root).as_posix(),
+                    "artifact_version": "1.0.0", "interface_version": "1.0.0",
+                    "lifecycle": "active", "steward": "maintainers",
+                    "content_sha256": validator.canonical_content_sha256(home),
+                    "parameter_profiles": {"default": {}}, "consumes": [],
+                }
+                if name != "book":
+                    provider = "bundle" if name == "program" else "book"
+                    edge = {"consumer_id": name, "provider_id": provider,
+                            "version_constraint": ">=1.0.0", "interface_constraint": "1.0.0",
+                            "parameter_profile": "default", "route_order": 0, "optional": False,
+                            "gates": [], "entry_artifacts": [], "exit_artifacts": [],
+                            "idempotency": {"key_fields": ["run_instance_id"], "replay_safe": True}}
+                    if name == "bundle":
+                        edge["when"] = {"parameter": "enabled", "equals": True}
+                    manifest["consumes"] = [edge]
+                else:
+                    manifest["steps"] = [{"step_id": "check", "route_order": 0,
+                                          "summary": "Check", "operator_stop": "Review"}]
+                path = folder / "manifest.yaml"
+                path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+                paths.append(path)
+            graph = validator.graph_from_manifests(paths)
+            with self.assertRaisesRegex(ValueError, "missing condition parameter"):
+                resolver.resolve(graph, root_id="program", variant="full", run_instance_id="r", repo_root=root)
+            lock, _ = resolver.resolve(graph, root_id="program", variant="full", run_instance_id="r",
+                                       parameters={"enabled": True}, repo_root=root)
+            self.assertEqual(lock["resolved_steps"]["book"][0]["step_id"], "check")
+            resolver.check_live_lock(lock, root)
+            skipped, _ = resolver.resolve(graph, root_id="program", variant="minimal", run_instance_id="r",
+                                          parameters={"enabled": False}, repo_root=root)
+            self.assertNotIn("book", skipped["resolved_steps"])
+            manifest = yaml.safe_load(paths[-1].read_text(encoding="utf-8"))
+            manifest["steps"][0]["summary"] = "Changed"
+            paths[-1].write_text(yaml.safe_dump(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "differs from live"):
+                resolver.check_live_lock(lock, root)
+            manifest["steps"][0]["summary"] = "Check"
+            paths[-1].write_text(yaml.safe_dump(manifest), encoding="utf-8")
+            (paths[0].parent / "README.md").write_text("changed", encoding="utf-8")
+            with self.assertRaisesRegex(validator.ContractError, "content hash mismatch"):
+                resolver.check_live_lock(lock, root)
+
+    def test_r4_rejects_order_tables_and_run_records(self):
+        with contained_temporary_directory() as directory:
+            root = Path(directory)
+            home = root / "README.md"
+            headings = validator.README_HEADINGS["runprogram"]
+            home.write_text("\n".join(f"## {h}" for h in headings) +
+                            "\n## Sequence and Naming\n| Step | Runbook |\n| --- | --- |\n"
+                            "| 1 | x |\n## Execution Log\n", encoding="utf-8")
+            manifest = {"artifact_kind": "runprogram", "canonical_home": "README.md"}
+            findings = validator._readme_order_findings(root, "program", manifest)
+            self.assertTrue(any("run record" in f for f in findings))
+            self.assertTrue(any("order table" in f for f in findings))
+            home.write_text("\n".join(f"## {h}" for h in headings) +
+                            "\n## Sequence and Naming\nStep | Runbook\n--- | ---\n1 | x\n", encoding="utf-8")
+            self.assertTrue(any("order table" in f for f in
+                validator._readme_order_findings(root, "program", manifest)))
+            home.write_text("\n".join(f"## {h}" for h in headings), encoding="utf-8")
+            self.assertEqual(validator._readme_order_findings(root, "program", manifest), [])
+
+    def test_r6_checks_control_reachability_in_manifest_order(self):
+        with contained_temporary_directory() as directory:
+            root = Path(directory)
+            graph = load(FIXTURES / "execution_graph_valid.yaml")
+            graph["owner_id"] = "program"
+            graph["nodes"][0]["executor_ref"] = "first"
+            graph["nodes"][1]["executor_ref"] = "second"
+            (root / "execution_graph.yaml").write_text(yaml.safe_dump(graph), encoding="utf-8")
+            manifest = {"consumes": [{"provider_id": "first", "route_order": 0},
+                                     {"provider_id": "second", "route_order": 1}]}
+            self.assertEqual(validator._control_order_findings(root / "manifest.yaml", "program", manifest), [])
+            graph["edges"].append({"from": graph["nodes"][0]["id"], "to": graph["nodes"][3]["id"],
+                                   "condition": "skip reconciliation"})
+            (root / "execution_graph.yaml").write_text(yaml.safe_dump(graph), encoding="utf-8")
+            self.assertTrue(any("bypasses required second" in f for f in
+                validator._control_order_findings(root / "manifest.yaml", "program", manifest)))
+            graph["edges"][-1]["loop"] = {"condition": "skip", "max_cycles": 1,
+                                            "on_exceed": {"escalate_to": "operator"}}
+            (root / "execution_graph.yaml").write_text(yaml.safe_dump(graph), encoding="utf-8")
+            self.assertTrue(any("bypasses required second" in f for f in
+                validator._control_order_findings(root / "manifest.yaml", "program", manifest)))
+            manifest["consumes"][1]["optional"] = True
+            self.assertEqual(validator._control_order_findings(root / "manifest.yaml", "program", manifest), [])
+            manifest["consumes"][0]["route_order"] = 2
+            self.assertTrue(any("disagrees" in f for f in
+                validator._control_order_findings(root / "manifest.yaml", "program", manifest)))
+
+
+class CanonicalContentHashTests(unittest.TestCase):
+    def test_markdown_line_endings_are_portable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "README.md"
+            path.write_bytes(bytes((97, 13, 10, 98, 13, 10)))
+            windows = validator.canonical_content_sha256(path)
+            legacy = validator.canonical_content_sha256(path, "0.1.0")
+            path.write_bytes(bytes((97, 10, 98, 10)))
+            self.assertEqual(windows, validator.canonical_content_sha256(path))
+            self.assertNotEqual(legacy, validator.canonical_content_sha256(path, "0.1.0"))
+            path.write_bytes(bytes((97, 10, 98)))
+            self.assertNotEqual(windows, validator.canonical_content_sha256(path))
+
+    def test_manifest_projection_preserves_hash_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "manifest.yaml"
+            data = {
+                "manifest_version": "0.2.0",
+                "artifact_id": "rb_example",
+                "artifact_kind": "runbook",
+                "canonical_home": "README.md",
+                "artifact_version": "1.0.0",
+                "interface_version": "1.0.0",
+                "lifecycle": "active",
+                "steward": "maintainers",
+                "content_sha256": "a" * 64,
+                "consumes": [],
+                "parameter_profiles": {},
+            }
+            path.write_text(yaml.safe_dump(data), encoding="utf-8")
+            graph = validator.graph_from_manifests([path])
+            self.assertEqual("0.2.0", graph["artifacts"][0]["manifest_version"])
+            original_hash = graph["artifacts"][0]["manifest_sha256"]
+            validator.validate_graph(graph)
+            data["parameter_profiles"]["changed"] = {}
+            path.write_text(yaml.safe_dump(data), encoding="utf-8")
+            changed = validator.graph_from_manifests([path])
+            self.assertNotEqual(original_hash, changed["artifacts"][0]["manifest_sha256"])
+
+    def test_runbook_profiles_bind_script_and_step(self):
+        data = {
+            "manifest_version": "0.2.0", "artifact_kind": "runbook",
+            "steps": [{"step_id": "check", "script": "scripts/check.py"}],
+            "parameter_profiles": {"check": {"argv": ["python", "repo:scripts/check.py"]}},
+        }
+        self.assertEqual([], validator._runbook_profile_findings("rb_example", data))
+        data["parameter_profiles"]["check"]["argv"] = ["{qgis_python}", "repo:scripts/check.py"]
+        self.assertEqual([], validator._runbook_profile_findings("rb_example", data))
+        data["parameter_profiles"]["check"]["argv"] = ["python", "-c", "print('other')", "repo:scripts/check.py"]
+        self.assertTrue(validator._runbook_profile_findings("rb_example", data))
+        data["parameter_profiles"]["check"]["argv"] = ["python", "repo:scripts/other.py"]
+        self.assertTrue(validator._runbook_profile_findings("rb_example", data))
+        data["parameter_profiles"]["extra"] = {"argv": ["python", "other.py"]}
+        self.assertTrue(validator._runbook_profile_findings("rb_example", data))
+
+    def test_resolver_rejects_colliding_output_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "lock.yaml"
+            with self.assertRaises(SystemExit) as result:
+                resolver.main(["--input", "unused.yaml", "--root-id", "root",
+                               "--variant", "default", "--run-instance-id", "test",
+                               "--output-lock", str(output), "--output-context-pack", str(output)])
+            self.assertEqual(result.exception.code, 2)
+            self.assertFalse(output.exists())
+
+    def test_non_markdown_preserves_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "data.bin"
+            path.write_bytes(bytes((97, 13, 10)))
+            windows = validator.canonical_content_sha256(path)
+            path.write_bytes(bytes((97, 10)))
+            self.assertNotEqual(windows, validator.canonical_content_sha256(path))
 
 
 if __name__ == "__main__":

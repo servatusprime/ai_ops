@@ -18,7 +18,7 @@
 # ---------------------------------------------------------------------------
 # RUNPROGRAM (consumes runbundles)
 # ---------------------------------------------------------------------------
-manifest_version: "0.1.0"
+manifest_version: "0.2.0"
 artifact_id: run_program_<program_id>
 artifact_kind: runprogram
 canonical_home: <repo-relative path to this artifact's canonical file>
@@ -28,10 +28,10 @@ lifecycle: active            # planned | stub | active | deprecated
 promotion_target: <repo-relative canonical home or 'none - project local'>
 promotion_gate: <named approval required for promotion>
 steward: <steward_id>        # who maintains this artifact (not a consumer)
-# content_sha256 = sha256 of the canonical_home file; tooling-populated.
+# content_sha256 hashes Markdown with CRLF converted to LF; other files use raw bytes.
 content_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
 entry_artifacts: []           # node-interface ids admitted from outside this graph
-parameter_profiles: {}
+parameter_profiles: {default: {}}
 # Example profile shape when a profile is declared:
 # parameter_profiles:
 #   default:
@@ -56,9 +56,8 @@ consumes:
     idempotency:
       key_fields: [run_instance_id]
       replay_safe: true
-# Control flow (routing, modes, loops, escalation, receipts) is NOT declared
-# here -- it lives in the colocated `execution_graph.yaml`
-# (spec_execution_control_graph.md). Keep this manifest to composition only.
+# The manifest owns sequence. An optional execution_graph.yaml records
+# branches, loops and handoffs. Run locks and receipts belong to run records.
 
 # ---------------------------------------------------------------------------
 # RUNBUNDLE (consumes runbooks) -- same shape; artifact_kind: runbundle,
@@ -68,7 +67,7 @@ consumes:
 # ---------------------------------------------------------------------------
 # RUNBOOK (consumes nothing) -- leaf artifact.
 # ---------------------------------------------------------------------------
-# manifest_version: "0.1.0"
+# manifest_version: "0.2.0"
 # artifact_id: rb_<runbook_id>
 # artifact_kind: runbook
 # canonical_home: <repo-relative path>
@@ -80,7 +79,7 @@ consumes:
 # steward: <steward_id>
 # content_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
 # entry_artifacts: []
-# parameter_profiles: {}
+# parameter_profiles: {}  # scripted step IDs map to {argv: [python, "repo:<script>"], mode: deterministic}
 # consumes: []          # runbooks MUST declare an empty consumes list
 # steps:                # only a Runbook orders scripts
 #   - step_id: <step_id>

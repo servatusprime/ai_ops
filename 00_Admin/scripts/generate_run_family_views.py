@@ -408,16 +408,16 @@ def stale_maps(maps: dict[Path, str]) -> list[str]:
     return drift
 
 
-def stale_order_views(repo_root: Path, manifest_paths: list[Path]) -> list[str]:
-    """R5: every map, and a registry this generator wrote, match the manifests.
-
-    A registry written by a repository's own generator is that repository's to check.
-    """
+def stale_order_views(
+    repo_root: Path, manifest_paths: list[Path], *, registry_owner: str = "shared"
+) -> list[str]:
+    """Check maps and the registry when the repository assigns it to the shared generator."""
+    if registry_owner not in {"shared", "local"}:
+        raise ValueError("registry_owner must be shared or local")
     root = repo_root.resolve()
     registry = target_paths(root)["registry"]
     drift = stale_maps(render_maps(manifest_paths))
-    owner = str(load_yaml(registry).get("generated_by", "")) if registry.is_file() else GENERATOR_SCRIPT
-    if owner.endswith(GENERATOR_SCRIPT):
+    if registry_owner == "shared":
         views = build_views(graph_from_manifests(manifest_paths), repo_root=root)
         drift += check_views(views, {"registry": registry})
     return drift

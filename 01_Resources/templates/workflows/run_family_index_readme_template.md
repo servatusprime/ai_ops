@@ -17,18 +17,9 @@ hand-treated as source of truth.
 
 ## Inventory
 
-Projection of the generated registry. Keep in parity with it -- do not
-hand-maintain a competing list.
-
-| Artifact ID | Kind | Canonical home | Lifecycle |
-| --- | --- | --- | --- |
-| `run_program_<id>` | runprogram | `<repo-relative path>` | active |
-| `rnb_<id>` | runbundle | `<repo-relative path>` | active |
-| `rb_<id>` | runbook | `<repo-relative path>` | active |
-
-Machine index: `<path>/run_family_registry.yaml` (generated,
-`derived_non_authoritative`). "Who consumes X" is the registry's derived
-reverse-index -- never inferred from folders.
+Use the generated registry and run-family map for navigation. The registry
+at `<path>/run_family_registry.yaml` lists canonical homes and derived
+reverse edges. Regenerate the views after changing a manifest.
 
 ## Discovery and regeneration
 
@@ -58,8 +49,8 @@ implementation and its validation evidence.
 ## Organization contract (this home)
 
 - Folder-per-artifact: each artifact is a folder holding its own `manifest.yaml`
-  plus companions (the artifact, tests, fixtures, `execution_graph.yaml` for a
-  runprogram). One uniform manifest name (`manifest.yaml`) = one discovery
+  plus companions (the artifact, tests, fixtures, and an optional
+  `execution_graph.yaml` for branches, loops or handoffs). One uniform manifest name (`manifest.yaml`) = one discovery
   contract.
 - Home-by-steward: artifacts homed under their maintainer at the broadest scope
   covering all consumers; shared artifacts get a neutral home and are referenced

@@ -1,4 +1,4 @@
-graph_version: "0.1.0"
+graph_version: "0.2.0"
 authority: authored_control_surface
 scope: runprogram
 owner_id: run_program_demo
@@ -66,24 +66,3 @@ edges:
   - from: normalize
     to: accept
     condition: normalized outputs ready
-
-routes:
-  - route_id: intake_main
-    sequence:
-      - node: intake
-        order: 1
-      - node: reconcile
-        order: 2
-        profile: profile_establishment
-      - node: normalize
-        order: 3
-      - node: accept
-        order: 4
-  - route_id: constraints
-    depends_on_route: intake_main
-    sequence:
-      - node: reconcile
-        order: 1
-        profile: project_validation
-      - node: accept
-        order: 2

@@ -26,18 +26,8 @@ Briefly describe why this runbundle exists and what it executes.
 
 ## Contents
 
-| Runbook ID | Resolved Canonical Home | Constraint | Profile | Purpose |
-| --- | --- | --- | --- | --- |
-| `rb_<runbook_id>` | `<repo-relative-path>` | `<version_constraint>` | `<parameter_profile>` | Primary runbook |
-
-Companion files:
-
-| File | Purpose |
-| --- | --- |
-| `_scratchpad_<agent>_<YYYY-MM-DD>.md` | Notes (optional) |
-
-The consumer manifest owns outgoing `consumes` edges. This table is a human
-projection. A runbook may be consumed by multiple runbundles without copying.
+See the generated run-family map for navigation. The manifest owns the ordered
+runbook references. A runbook may be shared across bundles.
 
 ## Intake / Admission Contract (Conditional)
 
@@ -101,38 +91,18 @@ Format-capability matrix starter:
 
 **Actor:** `executor`, `requestor`, `approver`, `external_operator`
 
-## Sequence Naming Contract
+## Sequence and Naming
 
-Use numbered runbook names when execution order is fixed and coordinated
-inside this runbundle:
-
-- ordered books: `rb_NN_<name>.md` (for example `rb_01_preflight.md`)
-- unordered books: `rb_<name>.md` (no sequence prefix)
-
-Rule:
-
-- If this README or `execution_graph.yaml` defines strict order, apply
-  `rb_NN_` naming.
-- If order is informal, do not force numbering.
-
-Batch-sequenced parallel guidance:
-
-- If runbooks execute in parallel batches with strict stage ordering, keep
-  `rb_NN_` numbering aligned to batch sequence.
-- Use batch sections in this README (or stages in `execution_graph.yaml`) to show
-  which runbooks can run concurrently in each stage.
-- Rule: all required runbooks in batch `NN` must complete before starting
-  batch `NN+1`.
+Use short, stable names for reusable artifacts. The manifest orders the
+consumed artifacts. Conditions and repeated entries belong there, with a
+summary explaining each repeat. Add a control graph only for branches, loops
+or handoffs. Keep run records in run logs.
 
 ## Authority Source
 
-- Membership authority: colocated `manifest.yaml` (the run-family discovery name;
-  do not use a `runbundle_manifest.yaml` variant)
-- Optional control authority: the consuming runprogram's `execution_graph.yaml`
-  (or this runbundle's own `execution_graph.yaml` when it branches). Runbundles
-  do not use a work-family execution spine.
-- Conflict rule: the control graph governs control flow; directory ancestry
-  never grants authority.
+The colocated manifest owns identity, membership and order. An optional
+control graph describes branches, loops and handoffs. Maps provide navigation
+and never control a run.
 
 ## CSCC Preflight
 

@@ -109,3 +109,9 @@ consumes:
     key_fields:
     - run_instance_id
     replay_safe: true
+
+parameter_profiles:
+  runprogram-alpha:alpha-shared-profile: {}
+  runprogram-beta:beta-shared-profile: {}
+  runbundle-secondary:secondary-book-profile: {}
+  runbundle-shared:shared-book-profile: {}
