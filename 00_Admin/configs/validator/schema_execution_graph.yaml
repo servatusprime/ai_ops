@@ -1,5 +1,5 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-$id: urn:ai-ops:schema:execution-control-graph:0.1.0
+$id: urn:ai-ops:schema:execution-control-graph:0.2.0
 title: Execution Control Graph
 type: object
 additionalProperties: false
@@ -13,7 +13,7 @@ required:
   - edges
 properties:
   graph_version:
-    const: "0.1.0"
+    enum: ["0.1.0", "0.2.0"]
   authority:
     const: authored_control_surface
   scope:
@@ -35,31 +35,7 @@ properties:
     type: array
     items:
       $ref: "#/$defs/edge"
-  routes:
-    # optional named routes for multi-route programs; the graph (not the
-    # manifest route_order) is the authority for multi-route sequencing
-    type: array
-    items:
-      $ref: "#/$defs/route"
 $defs:
-  route:
-    type: object
-    additionalProperties: false
-    required: [route_id, sequence]
-    properties:
-      route_id: {type: string, minLength: 1}
-      depends_on_route: {type: string, minLength: 1}
-      sequence:
-        type: array
-        minItems: 1
-        items:
-          type: object
-          additionalProperties: false
-          required: [node, order]
-          properties:
-            node: {type: string, minLength: 1}
-            order: {type: integer, minimum: 1}
-            profile: {type: string, minLength: 1}
   node:
     type: object
     additionalProperties: false

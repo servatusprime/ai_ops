@@ -2,7 +2,7 @@ state_version: "0.1.0"
 authority: derived_run_state_non_authoritative
 owner_id: run_program_demo
 graph_ref: run_program_demo/execution_graph.yaml
-graph_sha256: "636f0743d7e38e7b5afc8a49c7f4050966d568fba021c59c825a663cf8fde548"
+graph_sha256: 04436bed6d1fbff2c78d31a45a1643a8221a50f8a53ed09fcfe9af6004c0eac4
 run_instance_id: run-demo-0001
 status: running
 current_node: reconcile

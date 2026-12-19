@@ -1,5 +1,5 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-$id: urn:ai-ops:schema:run-family-manifest:0.1.0
+$id: urn:ai-ops:schema:run-family-manifest:0.2.0
 title: Authoritative Run-Family Consumer Manifest
 type: object
 additionalProperties: false
@@ -17,7 +17,7 @@ required:
   - parameter_profiles
 properties:
   manifest_version:
-    const: "0.1.0"
+    enum: ["0.1.0", "0.2.0"]
   artifact_id:
     type: string
     pattern: '^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$'
@@ -95,25 +95,48 @@ allOf:
       properties:
         consumes:
           maxItems: 0
-$defs:
-  gate:
-    oneOf:
-      - type: string
-        minLength: 1
-      - type: object
-        additionalProperties: false
-        required: [gate, enforced_by]
-        properties:
-          gate: {type: string, minLength: 1}
-          enforced_by:
+    else:
+      not:
+        anyOf:
+          - required: [steps]
+          - required: [libraries]
+  - if:
+      properties:
+        manifest_version: {const: "0.2.0"}
+        artifact_kind: {const: runbook}
+      required: [manifest_version, artifact_kind]
+    then:
+      required: [steps]
+      properties:
+        parameter_profiles:
+          type: object
+          additionalProperties:
             type: object
             additionalProperties: false
-            minProperties: 1
-            maxProperties: 1
+            required: [argv]
             properties:
-              step: {type: string, minLength: 1}
-              receipt: {type: string, minLength: 1}
-              operator_stop: {type: string, minLength: 1}
+              argv:
+                type: array
+                minItems: 2
+                items: {type: string}
+              mode: {type: string}
+              note: {type: string}
+$defs:
+  gate:
+    type: object
+    additionalProperties: false
+    required: [gate, enforced_by]
+    properties:
+      gate: {type: string, minLength: 1}
+      enforced_by:
+        type: object
+        additionalProperties: false
+        minProperties: 1
+        maxProperties: 1
+        properties:
+          step: {type: string, minLength: 1}
+          receipt: {type: string, minLength: 1}
+          operator_stop: {type: string, minLength: 1}
   when:
     oneOf:
       - type: object
@@ -126,7 +149,7 @@ $defs:
         required: [parameter, equals]
         properties:
           parameter: {type: string, minLength: 1}
-          equals: {}
+          equals: {not: {type: "null"}}
       - type: object
         additionalProperties: false
         required: [operator_choice]
@@ -143,7 +166,10 @@ $defs:
       step_id: {type: string, minLength: 1}
       route_order: {type: integer, minimum: 0}
       summary: {type: string, minLength: 1}
-      script: {type: string, minLength: 1}
+      script:
+        type: string
+        minLength: 1
+        pattern: '^(?![A-Za-z]:)(?![\\/])(?!.*(?:^|[\\/])\.\.(?:[\\/]|$)).+$'
       operator_stop: {type: string, minLength: 1}
       when:
         $ref: "#/$defs/when"

@@ -2760,11 +2760,16 @@ def check_run_family_graph_contract(
         return
     enable_rules = params.get("enable_rules") or []
     if not isinstance(enable_rules, list) or any(
-        item not in ("R1", "R2", "R3", "R5", "R7") for item in enable_rules
+        item not in tuple(f"R{number}" for number in range(1, 8)) for item in enable_rules
     ):
-        errors.append("VS036: enable_rules must be a list drawn from R1, R2, R3, R5, R7")
+        errors.append("VS036: enable_rules must be a list drawn from R1 through R7")
         return
     order_rule_args = [f"--enable-rules={','.join(enable_rules)}"] if enable_rules else []
+    registry_owner = params.get("registry_owner", "shared")
+    if registry_owner not in ("shared", "local"):
+        errors.append("VS036: registry_owner must be shared or local")
+        return
+    order_rule_args.append(f"--registry-owner={registry_owner}")
     containment_args: List[str] = []
     containment_severity = params.get("containment_severity")
     if containment_severity is None and params.get("containment_exempt"):
@@ -2805,6 +2810,7 @@ def check_run_family_graph_contract(
             "--repo-root",
             repo_root,
             "--check",
+            *(["--skip-registry"] if registry_owner == "local" else []),
         ],
     )
     labels = ("contract", "derived-view drift")

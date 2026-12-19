@@ -9,7 +9,7 @@
 #
 # This starter validates as-is (placeholder ids); replace <...> with real ids.
 
-graph_version: "0.1.0"
+graph_version: "0.2.0"
 authority: authored_control_surface
 scope: runprogram                      # runprogram | runbundle
 owner_id: run_program_<program_id>     # stable artifact_id this graph controls
@@ -90,25 +90,3 @@ edges:
   - from: normalize
     to: accept
     condition: normalized outputs ready
-
-# Optional named routes for multi-route programs. The graph -- not the manifest
-# route_order -- is the authority for multi-route sequencing. The same node may
-# appear in several routes with a route-specific profile.
-routes:
-  - route_id: <route_a>
-    sequence:
-      - node: intake
-        order: 1
-      - node: reconcile
-        order: 2
-        profile: <profile_establishment>
-      - node: accept
-        order: 3
-  - route_id: <route_b>
-    depends_on_route: <route_a>
-    sequence:
-      - node: reconcile
-        order: 1
-        profile: <project_validation>
-      - node: accept
-        order: 2

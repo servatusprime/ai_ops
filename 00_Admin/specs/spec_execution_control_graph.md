@@ -4,9 +4,9 @@ id: spec_execution_control_graph
 module: admin
 status: active
 license: Apache-2.0
-version: 0.1.5
+version: 0.2.0
 created: 2026-08-10
-last_updated: 2026-08-11
+last_updated: 2026-12-19
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -18,9 +18,8 @@ spec_archetype: governance_spec
 
 ## Purpose
 
-Define the authored, per-runprogram **execution control graph**: the control
-surface that governs routing, handoffs, loops, and escalation for run-family
-execution. It is authoritative for control flow, in contrast to the derived,
+Define the optional **execution control graph** for branches, loops,
+agent handoffs and escalation in run-family execution. It is authoritative for control flow, in contrast to the derived,
 non-authoritative composition/impact graph, which remains a read-only lookup
 layer.
 
@@ -53,17 +52,10 @@ Non-goals:
 
 ## Location and Cardinality
 
-- One `execution_graph.yaml` per runprogram, colocated in
-  `run_program_<program_id>/`. Never one shared document across runprograms.
-- A runbundle MAY carry a subordinate `execution_graph.yaml` **only** when it
-  has real internal branching or loops; otherwise the runbundle is a single
-  node in the parent runprogram graph.
-- The graph is the control authority; the README is its human projection; the
-  `manifest.yaml` remains authoritative for identity and composition.
-- The graph names the artifact it controls by stable ID (`owner_id`), not by
-  path. The control graph is a satellite of that runprogram/runbundle, not an
-  independently graph-addressable artifact; binding by ID keeps it correct
-  across folder moves (least-fragile organization).
+A runprogram or runbundle MAY have a colocated `execution_graph.yaml` when
+branches, loops or agent handoffs require it. Straight-line order belongs to
+the manifest and needs no control graph. A graph names its owner by stable ID
+and agrees with the manifest's sequence. It does not create composition edges.
 
 ## Definition Versus Instance
 
@@ -156,32 +148,15 @@ Rules:
 - Escalation MUST terminate at the `reasoning_owner` or the operator. Sideways
   or unbounded agentic loops are rejected.
 
-## Routing (Multi-Route Programs)
-
-The execution control graph is the authority for **multi-route** sequencing. A
-program with more than one named route declares an optional `routes` block; the
-manifest `route_order` is a single-route convenience only and MUST NOT be relied
-on to express multiple routes.
-
-- Each route declares `route_id` (unique) and an ordered `sequence` of node
-  steps; a step names a graph `node`, an `order` (>= 1), and an optional
-  `profile` (a route-specific parameter/mode for that node).
-- The same node MAY appear in several routes with different `profile`s and
-  orders; this preserves programs where one runbundle is invoked in two routes
-  with different modes without flattening them.
-- A route MAY declare `depends_on_route`, which MUST reference another declared
-  route.
-- Routes name orderings over nodes; they do not mint composition edges (those
-  stay in the manifest) and do not replace the edge/condition control layer.
-
 ## Authority Boundary
 
-- The control graph is authored and approved; it is authoritative for routing,
-  gates, and loops.
-- It MUST NOT contain identity or composition authority (those stay in the
-  manifest) and MUST NOT be generated from or treated as a derived view.
-- A derived composition/impact graph MUST NOT be used to route, gate, or
-  escalate execution.
+The manifest owns ordered composition and runbook steps. A control graph owns
+its declared branches, loops and handoffs, and may reference enforced gates.
+A derived composition or impact graph is for navigation only.
+
+New manifests express variants through conditions, repeated entries or
+separate runprograms. Named routes are unsupported by the shared control-graph validator.
+Existing repository-local routes migrate with their runners.
 
 ## Validation
 
@@ -204,8 +179,7 @@ on to express multiple routes.
   `exit_evidence`, or `receipt_contract` when the field is present;
 - an edge marked `critical: true` that omits any of the four transition
   controls;
-- a route with a missing or duplicate `route_id`, an unknown `node`, an `order`
-  below 1, or a `depends_on_route` that references no declared route;
+- a named route declaration;
 - identity or `consumes` composition fields embedded in the graph.
 
 `validate_run_family_graph.py --execution-graph-state <path>` MUST reject a

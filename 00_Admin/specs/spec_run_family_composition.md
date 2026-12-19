@@ -4,9 +4,9 @@ id: spec_run_family_composition
 module: admin
 status: active
 license: Apache-2.0
-version: 0.3.2
+version: 0.4.0
 created: 2026-07-16
-last_updated: 2026-11-16
+last_updated: 2026-12-19
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -66,10 +66,34 @@ runbundle manifest owns its outgoing `consumes` edges. Each edge MUST provide:
 - idempotency semantics; and
 - retry semantics where applicable.
 
-The route/queue order on an edge is a **single-route convenience**. For programs
-with more than one route, the authority for multi-route sequencing is the
-execution control graph (`spec_execution_control_graph.md`, `routes`); the
-manifest MUST NOT be relied on to express multiple routes.
+The manifest owns the ordered sequence. A runprogram or runbundle orders its
+`consumes` edges by `route_order`, and a runbook orders its `steps` by the
+same field. Repeated providers have distinct order values and a summary
+explaining the repeat. Parameters belong to the edge's named profile or the
+runbook step. In manifest version 0.2.0, a runbook's parameter profiles
+are keyed by scripted step ID. Each contains an argv list referencing the
+declared script, with optional mode and note fields. Profiles carry no step
+order. Conditions use exactly one receipt, parameter equality, or operator
+choice. A standalone runbundle need not name a consuming program.
+
+A gate is a mapping with a label and exactly one `enforced_by` reference.
+A `step` or `operator_stop` reference names a local step ID or
+`<runbook_id>.<step_id>`. An operator stop must resolve to an operator
+step. The referenced step must run before the gated work on every composed
+path where the gate applies. A `receipt` reference names a listed input
+receipt available on that path. Unreachable or conditionally skipped
+enforcers fail validation.
+
+For manifest version 0.2.0, Markdown canonical homes hash file bytes after
+replacing CRLF with LF. Version 0.1.0 retains raw-byte hashing for compatibility. Other bytes, including a standalone CR and the final
+newline, remain significant. Other file types are hashed as raw bytes.
+Publishers and validators must use the same rule. The derived graph binds
+a version 0.2.0 manifest with `manifest_sha256`, the SHA-256 of its parsed
+canonical JSON (sorted keys, compact separators, ASCII escapes). This also binds step order, conditions and profiles.
+
+Control graphs describe branches, loops and agent handoffs where needed.
+They may record enforced controls and must agree with the manifest order.
+They do not supply a separate named route order.
 
 `consumed_by`, affected-consumer closure, human navigation, and graph views are
 derived. They MUST NOT be hand-maintained authority.
@@ -118,17 +142,22 @@ repo-specific.
 
 ## Resolution Contract
 
-The initial resolver MUST select the single canonical provider for each stable
-ID, evaluate its declared constraint and interface compatibility, resolve the
-transitive route deterministically, and fail on ambiguity or incompatibility.
+The resolver MUST select the canonical provider for each stable ID, evaluate
+its constraint and interface compatibility, resolve the selected variant in
+manifest order, and fail on ambiguity or incompatibility.
+A variant is explicitly named at run start. Conditions use the supplied receipts,
+parameters or operator choices. An optional entry without a condition requires
+a choice keyed by consumer ID and order. Missing choices fail resolution.
 General selection among competing provider versions is future work.
 
 Resolution MUST emit:
 
-1. a minimal context pack containing the selected route, transitive artifact
+1. a minimal context pack containing the selected variant, transitive artifact
    set, resolved paths/interfaces, required gates, and source hashes; and
 2. a run-instance lock containing exact IDs, artifact/interface versions,
-   paths, parameters, content hashes, route, gates, and receipt references.
+   paths, parameters, content and manifest hashes, variant, gates, and receipt
+   references. Verify the lock against live sources with
+   `resolve_run_family.py --check-lock <path> --repo-root <root>`.
 
 ## Run Receipt
 

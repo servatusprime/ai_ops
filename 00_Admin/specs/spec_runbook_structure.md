@@ -4,9 +4,9 @@ id: spec_runbook_structure
 module: admin
 status: active
 license: Apache-2.0
-version: 0.2.1
+version: 0.3.0
 created: 2026-01-31
-last_updated: 2026-07-16
+last_updated: 2026-12-19
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -62,7 +62,7 @@ Each runbook MUST include:
 - Purpose
 - Preconditions
 - Inputs
-- Steps (ordered execution steps)
+- Steps (a pointer to the manifest for ordered execution steps)
 - Outputs
 - Postconditions
 - Validation
@@ -71,6 +71,9 @@ Each runbook MUST include:
 
 - Runbooks are reusable and parameterized; they MUST NOT freeze one-off assumptions.
 - One-off decisions belong in workbooks, not runbooks.
+- The colocated manifest owns step order and conditions. Scripted steps bind
+  their parameter profiles by step ID. A human step section may explain each
+  step and link to the manifest without maintaining a second order table.
 
 ## 6. Runbundle Grouping
 

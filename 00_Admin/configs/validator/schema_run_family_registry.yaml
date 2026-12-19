@@ -47,6 +47,11 @@ $defs:
       - consumes
       - consumed_by
     properties:
+      manifest_version:
+        enum: ["0.1.0", "0.2.0"]
+      manifest_sha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
       artifact_id:
         type: string
       artifact_kind:

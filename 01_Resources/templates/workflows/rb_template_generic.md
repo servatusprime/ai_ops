@@ -246,9 +246,12 @@ dependencies`.
 
 ## Steps
 
-1. First execution step.
-1. Second execution step.
-1. Third execution step.
+For a canonical runbook, link to the colocated manifest's ordered steps and
+explain each step by ID. Keep script parameters keyed by step ID. Record
+individual run results in the run log.
+
+For work-family runbooks, list execution steps here. For run-family runbooks,
+link to the generated map and describe any step-specific guidance here.
 
 ---
 
@@ -294,32 +297,7 @@ alone does not close it. See `guide_runbooks.md` Evidence Adequacy.
 
 ---
 
-## Execution Log
+## Run Records
 
-Per-run evidence. Add a row for each execution.
-
-| Run | Date | Executor | Outcome | Notes |
-| --- | --- | --- | --- | --- |
-| 1 | YYYY-MM-DD | `<model or human>` | pass / fail / blocked | `<key output or path:line>` |
-
----
-
-## Selfcheck Results
-
-Evidence schema: each entry requires **path:line** or **command + key output** --
-narrative-only evidence is not acceptable.
-
-| Run | Iteration | Check | Status | Evidence | Environment |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 1 | End-to-end task verification | pending | `<path:line or command:key_output>` | `<env_name>` |
-
----
-
-## Crosscheck Stop Marker
-
-Crosscheck is a publication gate and a post-significant-change gate -- not required
-on every execution. Record crosscheck results below.
-
-| Date | Trigger | Scope | Outcome | Findings |
-| --- | --- | --- | --- | --- |
-| YYYY-MM-DD | initial publication / change: <summary> | this runbook | pass / findings | <summary or none> |
+Record execution evidence, selfchecks and crosscheck dispositions in the run log.
+Complete the publication or significant-change crosscheck when applicable.

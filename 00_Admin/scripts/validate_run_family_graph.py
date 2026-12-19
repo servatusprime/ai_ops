@@ -56,6 +56,8 @@ EDGE_REQUIRED = {
 }
 ROOT_ALLOWED = {"schema_version", "artifacts", "consumes", "parameter_profiles"}
 ARTIFACT_ALLOWED = set(ARTIFACT_REQUIRED) | {
+    "manifest_version",
+    "manifest_sha256",
     "promotion_target",
     "promotion_gate",
 }
@@ -81,7 +83,7 @@ MANIFEST_REQUIRED = {
 }
 EDGE_ALLOWED = set(EDGE_REQUIRED) | {"retry", "when", "summary"}
 # Order rules: off unless a governed repository's config or a run names them.
-ORDER_RULES = ("R1", "R2", "R3", "R5", "R7")
+ORDER_RULES = tuple(f"R{number}" for number in range(1, 8))
 STEP_REQUIRED = frozenset({"step_id", "route_order", "summary"})
 STEP_ALLOWED = STEP_REQUIRED | {"script", "operator_stop", "when", "gates"}
 GATE_ENFORCERS = ("step", "receipt", "operator_stop")
@@ -131,7 +133,7 @@ def _nonempty_string(value: Any) -> bool:
 
 def _nonnegative_integer(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-GRAPH_VERSION = "0.1.0"
+GRAPH_VERSION = "0.2.0"
 CONTROL_AUTHORITY = "authored_control_surface"
 EXECUTION_GRAPH_REQUIRED = {
     "graph_version",
@@ -152,7 +154,7 @@ CHECKPOINT_POLICIES = {
 }
 EDGE_CONTROL_STRINGS = ("entry_evidence", "exit_evidence", "receipt_contract")
 # Runtime allowlists mirror the schemas' additionalProperties: false (parity).
-EXECUTION_GRAPH_ALLOWED = EXECUTION_GRAPH_REQUIRED | {"routes"}
+EXECUTION_GRAPH_ALLOWED = EXECUTION_GRAPH_REQUIRED
 CRITICAL_EDGE_CONTROLS = (
     "entry_evidence",
     "exit_evidence",
@@ -201,8 +203,6 @@ NODE_ONBOARDING_ALLOWED = {"required_context_pack"}
 NODE_HANDOFF_ALLOWED = {"return_contract", "write_scope"}
 EDGE_LOOP_ALLOWED = {"condition", "max_cycles", "on_exceed"}
 EDGE_LOOP_ON_EXCEED_ALLOWED = {"escalate_to"}
-ROUTE_ALLOWED = {"route_id", "depends_on_route", "sequence"}
-ROUTE_STEP_ALLOWED = {"node", "order", "profile"}
 RUN_STATE_LOOP_COUNTER_ALLOWED = {"edge", "count"}
 # Identity/composition authority that MUST stay in manifest.yaml, never the graph.
 FORBIDDEN_GRAPH_FIELDS = {
@@ -339,6 +339,14 @@ def affected_consumer_closure(
                 affected.add(consumer)
                 queue.append(consumer)
     return affected
+
+
+def canonical_content_sha256(path: Path, manifest_version: str = "0.2.0") -> str:
+    """Hash Markdown with LF line endings; preserve all other bytes."""
+    data = path.read_bytes()
+    if manifest_version == "0.2.0" and path.suffix.lower() == ".md":
+        data = data.replace(bytes((13, 10)), bytes((10,)))
+    return hashlib.sha256(data).hexdigest()
 
 
 def validate_affected_consumer_dispositions(
@@ -611,7 +619,7 @@ def validate_execution_graph(graph: dict[str, Any]) -> None:
     """Reject a malformed run-family execution control graph.
 
     See spec_execution_control_graph.md. The graph is an authored control
-    surface (routing/gates/loops); it MUST NOT carry identity or composition
+    surface (gates/loops/handoffs); it MUST NOT carry identity or composition
     authority, every loop MUST be bounded and escalate upward, and only
     explicitly declared loop edges may form a cycle.
     """
@@ -619,8 +627,8 @@ def validate_execution_graph(graph: dict[str, Any]) -> None:
     missing = sorted(EXECUTION_GRAPH_REQUIRED - graph.keys())
     if missing:
         errors.append("execution graph missing fields: " + ", ".join(missing))
-    if graph.get("graph_version") not in (None, GRAPH_VERSION):
-        errors.append(f"execution graph_version must be {GRAPH_VERSION}")
+    if graph.get("graph_version") not in (None, "0.1.0", GRAPH_VERSION):
+        errors.append("execution graph_version must be 0.1.0 or 0.2.0")
     if "authority" in graph and graph["authority"] != CONTROL_AUTHORITY:
         errors.append(f"execution graph authority must be {CONTROL_AUTHORITY}")
     if "scope" in graph and graph["scope"] not in {"runprogram", "runbundle"}:
@@ -743,7 +751,9 @@ def validate_execution_graph(graph: dict[str, Any]) -> None:
             src = edge.get("from")
             dst = edge.get("to")
             for endpoint in (src, dst):
-                if endpoint and node_ids and endpoint not in node_ids:
+                if not _nonempty_string(endpoint):
+                    errors.append(f"execution edge [{index}] requires nonempty from and to node IDs")
+                elif endpoint not in node_ids:
                     errors.append(
                         f"execution edge references unknown node id: {endpoint}"
                     )
@@ -787,7 +797,7 @@ def validate_execution_graph(graph: dict[str, Any]) -> None:
                     )
             loop = edge.get("loop")
             if loop is None:
-                if src and dst:
+                if _nonempty_string(src) and _nonempty_string(dst):
                     plain_adjacency.setdefault(src, []).append(dst)
             elif not isinstance(loop, dict):
                 errors.append(f"execution edge {src}->{dst} loop must be an object")
@@ -817,81 +827,6 @@ def validate_execution_graph(graph: dict[str, Any]) -> None:
             "execution graph has an undeclared cycle (only explicit loop edges "
             "may cycle)"
         )
-
-    routes = graph.get("routes")
-    if routes is not None:
-        if not isinstance(routes, list):
-            errors.append("execution graph routes must be a list")
-        else:
-            route_ids: set[str] = set()
-            for index, route in enumerate(routes):
-                if not isinstance(route, dict):
-                    errors.append(f"execution route [{index}] must be an object")
-                    continue
-                rid = route.get("route_id")
-                label = rid or f"[{index}]"
-                if not rid:
-                    errors.append(f"execution route [{index}] needs a route_id")
-                elif rid in route_ids:
-                    errors.append(f"execution route_id is duplicated: {rid}")
-                else:
-                    route_ids.add(rid)
-                _reject_unsupported(
-                    route, ROUTE_ALLOWED, f"execution route {label}", errors
-                )
-                sequence = route.get("sequence")
-                if not isinstance(sequence, list) or not sequence:
-                    errors.append(
-                        f"execution route {label} needs a non-empty sequence"
-                    )
-                else:
-                    seen_orders: set[int] = set()
-                    for step in sequence:
-                        if not isinstance(step, dict):
-                            errors.append(
-                                f"execution route {label} sequence step must be "
-                                "an object"
-                            )
-                            continue
-                        _reject_unsupported(
-                            step, ROUTE_STEP_ALLOWED,
-                            f"execution route {label} step", errors,
-                        )
-                        ref = step.get("node")
-                        if node_ids and ref not in node_ids:
-                            errors.append(
-                                f"execution route {label} references unknown "
-                                f"node: {ref}"
-                            )
-                        order = step.get("order")
-                        if (
-                            not isinstance(order, int)
-                            or isinstance(order, bool)
-                            or order < 1
-                        ):
-                            errors.append(
-                                f"execution route {label} step needs order >= 1"
-                            )
-                        elif order in seen_orders:
-                            errors.append(
-                                f"execution route {label} has a duplicate step "
-                                f"order: {order}"
-                            )
-                        else:
-                            seen_orders.add(order)
-            for route in routes:
-                if isinstance(route, dict):
-                    dep = route.get("depends_on_route")
-                    if dep and dep == route.get("route_id"):
-                        errors.append(
-                            f"execution route {route.get('route_id')} cannot "
-                            "depend on itself"
-                        )
-                    elif dep and dep not in route_ids:
-                        errors.append(
-                            "execution route depends_on_route references unknown "
-                            f"route: {dep}"
-                        )
 
     if errors:
         raise ContractError(errors)
@@ -1071,8 +1006,8 @@ def graph_from_manifests(paths: list[Path]) -> dict[str, Any]:
             raise ContractError(
                 [f"{path}: missing manifest fields: " + ", ".join(missing)]
             )
-        if manifest.get("manifest_version") != "0.1.0":
-            raise ContractError([f"{path}: manifest_version must be 0.1.0"])
+        if manifest.get("manifest_version") not in ("0.1.0", "0.2.0"):
+            raise ContractError([f"{path}: manifest_version must be 0.1.0 or 0.2.0"])
         consumes = manifest.get("consumes")
         if not isinstance(consumes, list):
             raise ContractError([f"{path}: manifest consumes must be a list"])
@@ -1133,6 +1068,9 @@ def graph_from_manifests(paths: list[Path]) -> dict[str, Any]:
             for key in (*ARTIFACT_REQUIRED_ORDER, "promotion_target", "promotion_gate")
             if key in manifest
         }
+        if manifest["manifest_version"] == "0.2.0":
+            artifact["manifest_version"] = "0.2.0"
+            artifact["manifest_sha256"] = digest(manifest)
         artifacts.append(artifact)
         consumer_id = manifest.get("artifact_id")
         for edge in consumes:
@@ -1286,6 +1224,13 @@ def validate_graph(
             errors.append(f"{label} unsupported fields: {', '.join(unsupported)}")
         if "consumed_by" in artifact:
             errors.append(f"{label} contains prohibited consumed_by")
+        if artifact.get("manifest_version", "0.1.0") not in ("0.1.0", "0.2.0"):
+            errors.append(f"{label}.manifest_version is invalid")
+        if artifact.get("manifest_version") == "0.2.0" and not (
+            isinstance(artifact.get("manifest_sha256"), str)
+            and SHA256.fullmatch(artifact["manifest_sha256"])
+        ):
+            errors.append(f"{label}.manifest_sha256 is required for version 0.2.0")
         artifact_id = artifact.get("artifact_id")
         kind = artifact.get("artifact_kind")
         home = artifact.get("canonical_home")
@@ -1338,7 +1283,7 @@ def validate_graph(
                 if not target.is_file():
                     errors.append(f"canonical_home does not exist: {home}")
                 elif isinstance(content_hash, str):
-                    actual = hashlib.sha256(target.read_bytes()).hexdigest()
+                    actual = canonical_content_sha256(target, artifact.get("manifest_version", "0.1.0"))
                     if actual != content_hash:
                         errors.append(f"content hash mismatch: {home}")
 
@@ -1654,13 +1599,156 @@ def _gate_reach_findings(
     return findings
 
 
+def _runbook_profile_findings(artifact_id: str, manifest: dict[str, Any]) -> list[str]:
+    """Check version 0.2 runbook profiles against their authored steps."""
+    if manifest.get("manifest_version") != "0.2.0" or manifest.get("artifact_kind") != "runbook":
+        return []
+    profiles = manifest.get("parameter_profiles")
+    if not isinstance(profiles, dict):
+        return [f"R2: {artifact_id}: runbook parameter_profiles must be a mapping"]
+    scripted = {
+        str(step.get("step_id")): step for step in _dict_rows(manifest.get("steps"))
+        if step.get("script")
+    }
+    findings = []
+    if set(profiles) != set(scripted):
+        findings.append(f"R2: {artifact_id}: profiles must match scripted step IDs exactly")
+    for step_id, step in scripted.items():
+        profile = profiles.get(step_id)
+        if not isinstance(profile, dict):
+            findings.append(f"R2: {artifact_id}.{step_id}: missing step profile")
+            continue
+        argv = profile.get("argv")
+        script = str(step["script"])
+        targets = {script, "repo:" + script}
+        valid_argv = (
+            isinstance(argv, list) and bool(argv)
+            and all(isinstance(arg, str) for arg in argv)
+            and (argv[0] in targets or (
+                len(argv) >= 2 and (
+                    argv[0] in {"python", "python3"}
+                    or re.fullmatch(r"\{(?:[A-Za-z_][A-Za-z0-9_]*_)?python\}", argv[0])
+                ) and argv[1] in targets
+            ))
+        )
+        if not valid_argv:
+            findings.append(f"R2: {artifact_id}.{step_id}: argv must execute its declared script")
+        if set(profile) - {"argv", "mode", "note"} or any(
+            not isinstance(profile[key], str) for key in ("mode", "note") if key in profile
+        ):
+            findings.append(f"R2: {artifact_id}.{step_id}: invalid step profile fields")
+    return findings
+
+
+README_HEADINGS = {
+    "runprogram": ("Purpose", "Scope", "Runbundles", "Execution Strategy", "Sequence and Naming",
+                   "Authority Source", "CSCC Preflight", "Status", "Maintenance", "Axis Mapping", "References"),
+    "runbundle": ("Purpose", "Scope", "Contents", "Execution Strategy", "Sequence and Naming",
+                  "Authority Source", "CSCC Preflight", "Status", "Maintenance", "Axis Mapping", "References"),
+}
+
+
+def _readme_order_findings(repo_root: Path, artifact_id: str, manifest: dict[str, Any]) -> list[str]:
+    kind = manifest.get("artifact_kind")
+    if kind not in README_HEADINGS:
+        return []
+    home = repo_root / str(manifest.get("canonical_home", ""))
+    if not is_repo_relative(str(manifest.get("canonical_home", ""))) or not home.is_file():
+        return [f"R4: {artifact_id}: README does not resolve"]
+    text = home.read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+?)\s*$", text, re.MULTILINE)
+    findings = [f"R4: {artifact_id}: missing README heading {heading}"
+                for heading in README_HEADINGS[kind] if heading not in headings]
+    for heading in ("Execution Log", "Selfcheck Results", "Crosscheck Stop Marker"):
+        if heading in headings:
+            findings.append(f"R4: {artifact_id}: run record {heading} belongs in run logs")
+    sections = re.split(r"(?m)^## ", text)
+    for section in sections:
+        heading = section.splitlines()[0] if section.splitlines() else ""
+        lines = section.splitlines()
+        separator = re.compile(r"\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*")
+        tables = [line for line, following in zip(lines, lines[1:], strict=False)
+                  if "|" in line and separator.fullmatch(following)]
+        for header in tables:
+            order_section = heading in {"Runbundles", "Contents", "Sequence and Naming", "Sequence",
+                                        "Execution Order", "Ordered Execution Queue"}
+            order_header = re.search(r"\b(?:runbundle|runbook|step|sequence|execution order|run order)\b",
+                                     header, re.IGNORECASE)
+            if order_section or order_header:
+                findings.append(f"R4: {artifact_id}: replace the hand-kept order table with the generated map")
+                break
+    return findings
+
+
+def _control_order_findings(path: Path, artifact_id: str, manifest: dict[str, Any]) -> list[str]:
+    graph_path = path.parent / "execution_graph.yaml"
+    if not graph_path.is_file():
+        return []
+    graph = load_yaml(graph_path)
+    validate_execution_graph(graph)
+    findings = []
+    if graph.get("owner_id") != artifact_id:
+        findings.append(f"R6: {artifact_id}: control graph owner differs")
+    entries = sorted(_dict_rows(manifest.get("consumes")), key=_row_order)
+    providers = [row["provider_id"] for row in entries]
+    nodes = _dict_rows(graph.get("nodes"))
+    adjacency: dict[str, set[str]] = {}
+    for edge in _dict_rows(graph.get("edges")):
+        if not edge.get("loop"):
+            adjacency.setdefault(str(edge["from"]), set()).add(str(edge["to"]))
+    def reaches(start: str, target: str) -> bool:
+        pending, seen = list(adjacency.get(start, ())), set()
+        while pending:
+            current = pending.pop()
+            if current == target:
+                return True
+            if current not in seen:
+                seen.add(current)
+                pending.extend(adjacency.get(current, ()))
+        return False
+    bound = [(str(node["id"]), node.get("executor_ref")) for node in nodes
+             if node.get("executor_ref") in providers]
+    for index, (node_id, _) in enumerate(bound):
+        for other_id, _ in bound[index + 1:]:
+            if not reaches(node_id, other_id) and not reaches(other_id, node_id):
+                findings.append(f"R6: {artifact_id}: ambiguous control order for {node_id} and {other_id}")
+    ordered = sorted(bound, key=lambda row: sum(
+        reaches(other_id, row[0]) for other_id, _ in bound if other_id != row[0]))
+    if [ref for _, ref in ordered] != providers:
+        findings.append(f"R6: {artifact_id}: control order disagrees with manifest")
+        return findings
+    node_ids = {str(node["id"]) for node in nodes}
+    incoming = {target for targets in adjacency.values() for target in targets}
+    roots = node_ids - incoming
+    terminals = {node for node in node_ids if not adjacency.get(node)}
+    all_edges: dict[str, set[str]] = {}
+    for edge in _dict_rows(graph.get("edges")):
+        all_edges.setdefault(str(edge["from"]), set()).add(str(edge["to"]))
+    def reachable_without(excluded: str) -> set[str]:
+        pending, seen = list(roots - {excluded}), set()
+        while pending:
+            node = pending.pop()
+            if node == excluded or node in seen:
+                continue
+            seen.add(node)
+            pending.extend(all_edges.get(node, ()))
+        return seen
+    for (node_id, provider), entry in zip(ordered, entries, strict=False):
+        if entry.get("optional") or entry.get("when"):
+            continue
+        if terminals & reachable_without(node_id):
+            findings.append(f"R6: {artifact_id}: control path bypasses required {provider}")
+    return findings
+
+
 def order_rule_findings(
     repo_root: Path,
     manifest_paths: list[Path],
     rules: set[str],
     execution_profile: Path | None = None,
+    registry_owner: str = "shared",
 ) -> list[str]:
-    """Return findings for the enabled order rules (R1, R2, R3, R5, R7)."""
+    """Return findings for the enabled order rules."""
     findings: list[str] = []
     manifests = manifests_by_id(manifest_paths)
     steps = {
@@ -1714,6 +1802,7 @@ def order_rule_findings(
                     stop_ids |= names
         gates: list[tuple[str, Any]] = []
         for artifact_id, (_, manifest) in sorted(manifests.items()):
+            findings.extend(_runbook_profile_findings(artifact_id, manifest))
             gates.extend((artifact_id, gate) for gate in manifest.get("gates") or [])
             providers: dict[str, list[dict[str, Any]]] = {}
             for edge in _dict_rows(manifest.get("consumes")):
@@ -1799,12 +1888,22 @@ def order_rule_findings(
                     if script not in step_scripts | libraries:
                         findings.append(f"R3: {name}: runs an unlisted script: {script}")
 
+    if "R4" in rules:
+        for artifact_id, (_, manifest) in sorted(manifests.items()):
+            findings.extend(_readme_order_findings(repo_root, artifact_id, manifest))
+
+    if "R6" in rules:
+        for artifact_id, (path, manifest) in sorted(manifests.items()):
+            findings.extend(_control_order_findings(path, artifact_id, manifest))
+
     if "R5" in rules:
         import generate_run_family_views as views_module  # deferred: it imports this module
 
         findings.extend(
             f"R5: generated view is stale: {item}"
-            for item in views_module.stale_order_views(repo_root, manifest_paths)
+            for item in views_module.stale_order_views(
+                repo_root, manifest_paths, registry_owner=registry_owner
+            )
         )
 
     if "R7" in rules:
@@ -1903,6 +2002,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Repository execution profile read by R3 and R7",
     )
+    parser.add_argument("--registry-owner", choices=("shared", "local"), default="shared")
     return parser
 
 
@@ -1953,7 +2053,7 @@ def main(argv: list[str] | None = None) -> int:
             if not paths:
                 raise ContractError(["--enable-rules requires --manifest, --discover or --check"])
             rule_findings = order_rule_findings(
-                args.repo_root, paths, rules, args.execution_profile
+                args.repo_root, paths, rules, args.execution_profile, args.registry_owner
             )
             if rule_findings:
                 raise ContractError(rule_findings)
