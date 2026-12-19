@@ -23,3 +23,8 @@ conventions:
   module_project_split: null
   profile_consumption_validator: null
   additional_notes: []
+# Read only by the order rules a repository enables (R3 and R7).
+order_checks:
+  runner_profiles: []      # globs; a runner profile holds parameters, never step order
+  script_roots: []         # every script under these is a Runbook step, library or exception
+  script_exceptions: []    # - {path: <script>, reason: <why>}

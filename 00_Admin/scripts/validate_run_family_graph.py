@@ -70,6 +70,8 @@ MANIFEST_ALLOWED = {
     "idempotency",
     "promotion_target",
     "promotion_gate",
+    "steps",
+    "libraries",
 }
 MANIFEST_REQUIRED = {
     "manifest_version",
@@ -77,7 +79,14 @@ MANIFEST_REQUIRED = {
     "consumes",
     "parameter_profiles",
 }
-EDGE_ALLOWED = set(EDGE_REQUIRED) | {"retry"}
+EDGE_ALLOWED = set(EDGE_REQUIRED) | {"retry", "when", "summary"}
+# Order rules: off unless a governed repository's config or a run names them.
+ORDER_RULES = ("R1", "R2", "R3", "R5", "R7")
+STEP_REQUIRED = frozenset({"step_id", "route_order", "summary"})
+STEP_ALLOWED = STEP_REQUIRED | {"script", "operator_stop", "when", "gates"}
+GATE_ENFORCERS = ("step", "receipt", "operator_stop")
+SCRIPT_SUFFIXES = (".py", ".ps1", ".sh")
+DEFAULT_EXECUTION_PROFILE = "00_Admin/runbooks/run_family_execution_profile.yaml"
 RECEIPT_VERSION = "0.1.0"
 DERIVED_NON_AUTHORITATIVE = "derived_non_authoritative"
 PROVIDER_RECEIPT_REQUIRED = {
@@ -1403,7 +1412,14 @@ def validate_graph(
             used.add(route_order)
         if not isinstance(public_edge.get("optional"), bool):
             errors.append(f"{label}.optional must be boolean")
-        for field in ("gates", "entry_artifacts", "exit_artifacts"):
+        gates = public_edge.get("gates")
+        if (
+            not isinstance(gates, list)
+            or not all(_gate_shape_ok(value) for value in gates)
+            or any(value in gates[:position] for position, value in enumerate(gates))
+        ):
+            errors.append(f"{label}.gates must be unique gate strings or gate mappings")
+        for field in ("entry_artifacts", "exit_artifacts"):
             values = public_edge.get(field)
             if (
                 not isinstance(values, list)
@@ -1499,6 +1515,329 @@ def validate_containment(
     return findings
 
 
+def _gate_shape_ok(value: Any) -> bool:
+    """A gate is a label, or a mapping that names what enforces it."""
+    if isinstance(value, str):
+        return bool(value)
+    if not isinstance(value, dict) or set(value) != {"gate", "enforced_by"}:
+        return False
+    enforced_by = value["enforced_by"]
+    return (
+        _nonempty_string(value["gate"])
+        and isinstance(enforced_by, dict)
+        and len(enforced_by) == 1
+        and next(iter(enforced_by)) in GATE_ENFORCERS
+        and _nonempty_string(next(iter(enforced_by.values())))
+    )
+
+
+def _when_ok(value: Any) -> bool:
+    """One of three forms: receipt present, parameter equals, operator chooses."""
+    if not isinstance(value, dict):
+        return False
+    if set(value) in ({"receipt"}, {"operator_choice"}):
+        return _nonempty_string(next(iter(value.values())))
+    return (
+        set(value) == {"parameter", "equals"}
+        and _nonempty_string(value["parameter"])
+        and value["equals"] is not None
+    )
+
+
+def manifests_by_id(paths: list[Path]) -> dict[str, tuple[Path, dict[str, Any]]]:
+    loaded = ((path, load_yaml(path)) for path in paths)
+    return {str(manifest.get("artifact_id")): (path, manifest) for path, manifest in loaded}
+
+
+def _dict_rows(value: Any) -> list[dict[str, Any]]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _row_order(row: dict[str, Any]) -> int:
+    value = row.get("route_order")
+    return value if _nonnegative_integer(value) else 0
+
+
+def _conditions(marker: str, row: dict[str, Any]) -> frozenset[str]:
+    """What must be true for this edge or step to run at all."""
+    found = {repr(sorted(row["when"].items()))} if _when_ok(row.get("when")) else set()
+    if row.get("optional") is True:
+        found.add(f"optional:{marker}")
+    return frozenset(found)
+
+
+def _artifact_names(edge: dict[str, Any], key: str) -> set[str]:
+    """Names a receipt reference may use: the listed entry or its file stem."""
+    names: set[str] = set()
+    for value in edge.get(key) or []:
+        text = str(value)
+        names |= {text, text.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip("{}")}
+    return names
+
+
+def _composition(
+    root: str,
+    manifests: dict[str, tuple[Path, dict[str, Any]]],
+    steps: dict[str, list[dict[str, Any]]],
+) -> tuple[list[tuple[str, str, bool, frozenset[str]]], list[tuple]]:
+    """Flatten one root into its steps in run order, and the gates met on the way."""
+    ran: list[tuple[str, str, bool, frozenset[str]]] = []  # runbook, step, is_stop, conditions
+    uses: list[tuple] = []  # owner, gate, own runbook, last usable step, conditions, receipts
+
+    def use(owner, gates, local, limit, conditions, receipts):
+        uses.extend(
+            (owner, gate, local, limit, conditions, receipts)
+            for gate in gates or []
+            if isinstance(gate, dict) and _gate_shape_ok(gate)
+        )
+
+    def entry_limit(start: int) -> int:
+        """An entry gate may be enforced by the first step of what it opens."""
+        return start if len(ran) > start else start - 1
+
+    def walk(artifact_id, trail, conditions, receipts):
+        manifest = manifests[artifact_id][1]
+        local = artifact_id if manifest.get("artifact_kind") == "runbook" else None
+        edges = sorted(_dict_rows(manifest.get("consumes")), key=_row_order)
+        entry, handed, inputs = len(ran), set(receipts), set(receipts)
+        for edge in edges:
+            inputs |= _artifact_names(edge, "entry_artifacts")
+            child = str(edge.get("provider_id"))
+            if child not in manifests or child in trail:
+                continue
+            inner = conditions | _conditions(f"{artifact_id}>{child}:{_row_order(edge)}", edge)
+            scope = handed | _artifact_names(edge, "entry_artifacts")
+            start = len(ran)
+            walk(child, trail | {child}, inner, scope)
+            own = child if child in steps else None
+            use(f"{artifact_id} -> {child}", edge.get("gates"), own, entry_limit(start), inner, scope)
+            if inner == conditions:
+                handed |= _artifact_names(edge, "exit_artifacts")
+        for step in sorted(steps.get(artifact_id, []), key=_row_order):
+            step_id = str(step.get("step_id"))
+            inner = conditions | _conditions(f"{artifact_id}.{step_id}", step)
+            ran.append((artifact_id, step_id, bool(step.get("operator_stop")), inner))
+            use(f"{artifact_id}.{step_id}", step.get("gates"), artifact_id, len(ran) - 1, inner, receipts)
+        use(artifact_id, manifest.get("gates"), local, entry_limit(entry), conditions, inputs)
+
+    walk(root, {root}, frozenset(), set())
+    return ran, uses
+
+
+def _gate_reach_findings(
+    manifests: dict[str, tuple[Path, dict[str, Any]]],
+    steps: dict[str, list[dict[str, Any]]],
+) -> list[str]:
+    """Each gate's enforcer runs before what it gates, wherever that is composed."""
+    consumed = {
+        str(edge.get("provider_id"))
+        for _, manifest in manifests.values()
+        for edge in _dict_rows(manifest.get("consumes"))
+    }
+    findings: list[str] = []
+    for root in sorted(set(manifests) - consumed):
+        ran, uses = _composition(root, manifests, steps)
+        for owner, gate, local, limit, conditions, receipts in uses:
+            kind, target = next(iter(gate["enforced_by"].items()))
+            if kind == "receipt":
+                if target not in receipts:
+                    findings.append(f"R2: {owner}: under {root}, no listed artifact is the receipt: {target}")
+                continue
+            runbook, _, step_id = target.rpartition(".")
+            runbook = runbook or local
+            if not any(
+                (name, step) == (runbook, step_id) and (is_stop or kind == "step") and needs <= conditions
+                for name, step, is_stop, needs in ran[: limit + 1]
+            ):
+                hint = "" if runbook else " (write <runbook_id>.<step_id>)"
+                findings.append(f"R2: {owner}: under {root}, gate is not enforced before it: {target}{hint}")
+    return findings
+
+
+def order_rule_findings(
+    repo_root: Path,
+    manifest_paths: list[Path],
+    rules: set[str],
+    execution_profile: Path | None = None,
+) -> list[str]:
+    """Return findings for the enabled order rules (R1, R2, R3, R5, R7)."""
+    findings: list[str] = []
+    manifests = manifests_by_id(manifest_paths)
+    steps = {
+        artifact_id: _dict_rows(manifest.get("steps"))
+        for artifact_id, (_, manifest) in manifests.items()
+        if manifest.get("artifact_kind") == "runbook"
+    }
+    step_scripts = {
+        str(step["script"]) for rows in steps.values() for step in rows if step.get("script")
+    }
+    libraries = {
+        str(value)
+        for _, manifest in manifests.values()
+        if manifest.get("artifact_kind") == "runbook"
+        for value in manifest.get("libraries") or []
+    }
+
+    if "R1" in rules:
+        parents: dict[str, set[str]] = {}
+        for artifact_id, (_, manifest) in manifests.items():
+            for edge in _dict_rows(manifest.get("consumes")):
+                parents.setdefault(str(edge.get("provider_id")), set()).add(artifact_id)
+        for artifact_id, (path, manifest) in sorted(manifests.items()):
+            if len(parents.get(artifact_id, ())) < 2:
+                continue
+            text = path.read_text(encoding="utf-8")
+            home = repo_root / str(manifest.get("canonical_home"))
+            if home.is_file() and home.resolve() != path.resolve():
+                text += "\n" + home.read_text(encoding="utf-8")
+            ancestors: set[str] = set()
+            pending = list(parents[artifact_id])
+            while pending:
+                name = pending.pop()
+                if name not in ancestors:
+                    ancestors.add(name)
+                    pending.extend(parents.get(name, ()))
+            findings.extend(
+                f"R1: {artifact_id}: shared artifact names its consumer {name}"
+                for name in sorted(ancestors)
+                if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text)
+            )
+
+    if "R2" in rules:
+        step_ids: set[str] = set()
+        stop_ids: set[str] = set()
+        for runbook_id, rows in steps.items():
+            for step in rows:
+                names = {str(step.get("step_id")), f"{runbook_id}.{step.get('step_id')}"}
+                step_ids |= names
+                if step.get("operator_stop"):
+                    stop_ids |= names
+        gates: list[tuple[str, Any]] = []
+        for artifact_id, (_, manifest) in sorted(manifests.items()):
+            gates.extend((artifact_id, gate) for gate in manifest.get("gates") or [])
+            providers: dict[str, list[dict[str, Any]]] = {}
+            for edge in _dict_rows(manifest.get("consumes")):
+                providers.setdefault(str(edge.get("provider_id")), []).append(edge)
+                gates.extend((artifact_id, gate) for gate in edge.get("gates") or [])
+                if "when" in edge and not _when_ok(edge["when"]):
+                    child = edge.get("provider_id")
+                    findings.append(f"R2: {artifact_id}: `when` on {child} is not one of the three forms")
+            for provider_id, edges in providers.items():
+                if len(edges) > 1 and not all(_nonempty_string(edge.get("summary")) for edge in edges):
+                    findings.append(f"R2: {artifact_id}: repeated entry {provider_id} needs a summary saying why")
+        for artifact_id, rows in sorted(steps.items()):
+            declared = manifests[artifact_id][1].get("steps")
+            if declared is not None and (not isinstance(declared, list) or len(rows) != len(declared)):
+                findings.append(f"R2: {artifact_id}: steps must be a list of mappings")
+            seen_ids: set[str] = set()
+            seen_orders: set[int] = set()
+            for step in rows:
+                label = f"R2: {artifact_id}.{step.get('step_id')}"
+                missing = sorted(STEP_REQUIRED - step.keys())
+                unknown = sorted(set(step) - STEP_ALLOWED)
+                if missing or unknown:
+                    findings.append(f"{label}: missing {missing} or unsupported {unknown}")
+                step_id, order = str(step.get("step_id")), step.get("route_order")
+                if step_id in seen_ids:
+                    findings.append(f"{label}: duplicate step_id")
+                seen_ids.add(step_id)
+                if not _nonnegative_integer(order) or order in seen_orders:
+                    findings.append(f"{label}: route_order must be a unique non-negative integer")
+                else:
+                    seen_orders.add(order)
+                if bool(step.get("script")) == bool(step.get("operator_stop")):
+                    findings.append(f"{label}: needs exactly one of script or operator_stop")
+                elif step.get("script") and not (
+                    is_repo_relative(str(step["script"])) and (repo_root / str(step["script"])).is_file()
+                ):
+                    findings.append(f"{label}: script does not resolve: {step['script']}")
+                if "when" in step and not _when_ok(step["when"]):
+                    findings.append(f"{label}: `when` is not one of the three forms")
+                gates.extend((f"{artifact_id}.{step_id}", gate) for gate in step.get("gates") or [])
+        for owner, gate in gates:
+            if not isinstance(gate, dict) or not _gate_shape_ok(gate):
+                findings.append(f"R2: {owner}: gate names nothing that enforces it: {gate}")
+                continue
+            kind, target = next(iter(gate["enforced_by"].items()))
+            if kind == "step" and target not in step_ids:
+                findings.append(f"R2: {owner}: gate step does not exist: {target}")
+            if kind == "operator_stop" and target not in stop_ids:
+                findings.append(f"R2: {owner}: gate operator stop does not exist: {target}")
+        findings.extend(_gate_reach_findings(manifests, steps))
+
+    checks: dict[str, Any] = {}
+    if rules & {"R3", "R7"}:
+        profile_path = execution_profile or repo_root / DEFAULT_EXECUTION_PROFILE
+        if profile_path.is_file():
+            checks = load_yaml(profile_path).get("order_checks") or {}
+
+    if "R3" in rules:
+        for artifact_id, (_, manifest) in sorted(manifests.items()):
+            if manifest.get("artifact_kind") != "runbook" and ("steps" in manifest or "libraries" in manifest):
+                findings.append(f"R3: {artifact_id}: only a Runbook orders scripts")
+        patterns = checks.get("runner_profiles")
+        if not isinstance(patterns, list):
+            findings.append("R3: execution profile declares no order_checks.runner_profiles list")
+            patterns = []
+        outside = [str(pattern) for pattern in patterns if not is_repo_relative(str(pattern))]
+        findings.extend(f"R3: runner profile pattern leaves the repository: {pattern}" for pattern in outside)
+        inside = [str(pattern) for pattern in patterns if str(pattern) not in outside]
+        for profile in sorted({path for pattern in inside for path in repo_root.glob(pattern)}):
+            name = profile.relative_to(repo_root).as_posix()
+            document = load_yaml(profile)
+            if "steps" in document:
+                findings.append(f"R3: {name}: runner profile holds its own step order")
+            pending = [document]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, dict):
+                    pending.extend(value.values())
+                elif isinstance(value, list):
+                    pending.extend(value)
+                elif isinstance(value, str) and value.endswith(SCRIPT_SUFFIXES):
+                    script = value.removeprefix("repo:")
+                    if script not in step_scripts | libraries:
+                        findings.append(f"R3: {name}: runs an unlisted script: {script}")
+
+    if "R5" in rules:
+        import generate_run_family_views as views_module  # deferred: it imports this module
+
+        findings.extend(
+            f"R5: generated view is stale: {item}"
+            for item in views_module.stale_order_views(repo_root, manifest_paths)
+        )
+
+    if "R7" in rules:
+        roots = checks.get("script_roots")
+        if not isinstance(roots, list) or not roots:
+            findings.append("R7: execution profile declares no order_checks.script_roots")
+            roots = []
+        excepted: set[str] = set()
+        for row in checks.get("script_exceptions") or []:
+            path = str(row.get("path", "")) if isinstance(row, dict) else ""
+            if not (path and (repo_root / path).is_file() and _nonempty_string(row.get("reason"))):
+                findings.append(f"R7: exception needs an existing script and a reason: {row}")
+            excepted.add(path)
+        covered = step_scripts | libraries | excepted
+        for root in roots:
+            base = repo_root / str(root)
+            if not (is_repo_relative(str(root)) and base.is_dir()):
+                findings.append(f"R7: script root does not exist: {root}")
+                continue
+            for script in sorted(base.rglob("*")):
+                if (
+                    script.suffix in SCRIPT_SUFFIXES
+                    and script.name != "__init__.py"
+                    and "__pycache__" not in script.parts
+                    and script.relative_to(repo_root).as_posix() not in covered
+                ):
+                    findings.append(
+                        f"R7: {script.relative_to(repo_root).as_posix()}: "
+                        "no Runbook step, declared library or recorded exception"
+                    )
+    return sorted(set(findings))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     # The composition source is optional: receipt and execution-graph
@@ -1554,6 +1893,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Artifact id baselined from the containment check; repeat per id",
     )
+    parser.add_argument(
+        "--enable-rules",
+        default="",
+        help=f"Comma-separated order rules to run: {', '.join(ORDER_RULES)}",
+    )
+    parser.add_argument(
+        "--execution-profile",
+        type=Path,
+        help="Repository execution profile read by R3 and R7",
+    )
     return parser
 
 
@@ -1596,6 +1945,18 @@ def main(argv: list[str] | None = None) -> int:
             )
             if closure_findings:
                 raise ContractError(closure_findings)
+        rules = {value.strip() for value in args.enable_rules.split(",") if value.strip()}
+        if rules:
+            if rules - set(ORDER_RULES):
+                raise ContractError([f"unknown rules: {', '.join(sorted(rules - set(ORDER_RULES)))}"])
+            paths = manifest_paths or args.manifest
+            if not paths:
+                raise ContractError(["--enable-rules requires --manifest, --discover or --check"])
+            rule_findings = order_rule_findings(
+                args.repo_root, paths, rules, args.execution_profile
+            )
+            if rule_findings:
+                raise ContractError(rule_findings)
         containment_findings: list[str] = []
         if args.check_containment:
             if normalized is None:

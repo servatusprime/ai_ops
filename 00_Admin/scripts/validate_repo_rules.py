@@ -2758,6 +2758,13 @@ def check_run_family_graph_contract(
     except (OSError, TypeError, ValueError) as exc:
         errors.append(f"VS036: configured input path could not be validated: {exc}")
         return
+    enable_rules = params.get("enable_rules") or []
+    if not isinstance(enable_rules, list) or any(
+        item not in ("R1", "R2", "R3", "R5", "R7") for item in enable_rules
+    ):
+        errors.append("VS036: enable_rules must be a list drawn from R1, R2, R3, R5, R7")
+        return
+    order_rule_args = [f"--enable-rules={','.join(enable_rules)}"] if enable_rules else []
     containment_args: List[str] = []
     containment_severity = params.get("containment_severity")
     if containment_severity is None and params.get("containment_exempt"):
@@ -2790,6 +2797,7 @@ def check_run_family_graph_contract(
             "--runbooks-readme",
             runbooks_readme,
             *containment_args,
+            *order_rule_args,
         ],
         [
             sys.executable,

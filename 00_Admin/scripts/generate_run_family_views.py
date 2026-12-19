@@ -12,9 +12,11 @@ from typing import Any
 
 import yaml
 from validate_run_family_graph import (
+    ContractError,
     digest,
     graph_from_manifests,
     load_yaml,
+    manifests_by_id,
     validate_graph,
 )
 
@@ -27,6 +29,10 @@ DEFAULT_TARGETS = {
 GENERATOR_VERSION = "0.2.0"
 REGISTRY_VERSION = "0.2.0"
 GENERATOR_SCRIPT = "00_Admin/scripts/generate_run_family_views.py"
+MAP_TEMPLATE = (
+    Path(__file__).resolve().parents[2]
+    / "01_Resources/templates/workflows/run_family_map_template.md"
+)
 
 
 def generator_provenance(repo_root: Path | None) -> tuple[str, str]:
@@ -316,6 +322,107 @@ def check_views(
     return drift
 
 
+def _cell(value: Any) -> str:
+    return " ".join(str(value or "").split()).replace("|", "\\|")
+
+
+def _condition(entry: dict[str, Any]) -> str:
+    when = entry.get("when")
+    if not isinstance(when, dict):
+        return ""
+    if "receipt" in when:
+        return f"receipt `{_cell(when['receipt'])}` is present"
+    if "operator_choice" in when:
+        return f"operator chooses {_cell(when['operator_choice'])}"
+    return f"`{_cell(when.get('parameter'))}` equals `{_cell(when.get('equals'))}`"
+
+
+def _ordered(rows: Any) -> list[dict[str, Any]]:
+    return sorted(
+        (row for row in rows or [] if isinstance(row, dict)),
+        key=lambda row: row.get("route_order", 0),
+    )
+
+
+def render_maps(manifest_paths: list[Path]) -> dict[Path, str]:
+    """One map per Runprogram, beside its manifest, built from manifests only."""
+    manifests = manifests_by_id(manifest_paths)
+    template = MAP_TEMPLATE.read_text(encoding="utf-8")
+    if template.startswith("---\n"):
+        template = template.split("\n---\n", 1)[1].lstrip("\n")
+    maps: dict[Path, str] = {}
+    for program_id, (path, program) in sorted(manifests.items()):
+        if program.get("artifact_kind") != "runprogram":
+            continue
+        sequence: list[str] = []
+        detail: list[str] = []
+        for i, bundle_edge in enumerate(_ordered(program.get("consumes")), 1):
+            bundle_id = str(bundle_edge.get("provider_id"))
+            bundle = manifests.get(bundle_id, (path, {}))[1]
+            detail += [f"### {i}. {bundle_id}", ""]
+            if bundle_edge.get("summary"):
+                detail += [_cell(bundle_edge["summary"]), ""]
+            for j, book_edge in enumerate(_ordered(bundle.get("consumes")), 1):
+                book_id = str(book_edge.get("provider_id"))
+                book = manifests.get(book_id, (path, {}))[1]
+                condition = "; ".join(filter(None, (_condition(bundle_edge), _condition(book_edge)))) or "always"
+                sequence.append(f"| {i}.{j} | {bundle_id} | {book_id} | {condition} |")
+                detail += [f"#### {i}.{j} {book_id}", ""]
+                if book_edge.get("summary"):
+                    detail += [_cell(book_edge["summary"]), ""]
+                rows = _ordered(book.get("steps"))
+                if not rows:
+                    detail += ["No steps declared in its manifest.", ""]
+                    continue
+                detail += ["| Step | Does | Runs | Runs when |", "| --- | --- | --- | --- |"]
+                for k, step in enumerate(rows, 1):
+                    runs = (
+                        f"`{_cell(step['script'])}`"
+                        if step.get("script")
+                        else f"operator stop: {_cell(step.get('operator_stop'))}"
+                    )
+                    detail.append(
+                        f"| {i}.{j}.{k} `{_cell(step.get('step_id'))}` | {_cell(step.get('summary'))} "
+                        f"| {runs} | {_condition(step) or 'always'} |"
+                    )
+                detail.append("")
+        text = (
+            template.replace("{program_id}", program_id)
+            .replace("| {n} | {runbundle} | {runbook} | {runs_when} |", "\n".join(sequence))
+            .replace("{details}", "\n".join(detail).rstrip("\n"))
+        )
+        name = f"map_{program_id.removeprefix('run_program_')}.md"
+        if "/" in name or "\\" in name:
+            raise ContractError([f"artifact_id is not a plain name: {program_id}"])
+        maps[path.parent / name] = text.rstrip("\n") + "\n"
+    return maps
+
+
+def stale_maps(maps: dict[Path, str]) -> list[str]:
+    drift: list[str] = []
+    for path, expected in sorted(maps.items()):
+        if not path.is_file():
+            drift.append(f"missing:{path}")
+        elif path.read_text(encoding="utf-8") != expected:
+            drift.append(f"drift:{path}")
+    return drift
+
+
+def stale_order_views(repo_root: Path, manifest_paths: list[Path]) -> list[str]:
+    """R5: every map, and a registry this generator wrote, match the manifests.
+
+    A registry written by a repository's own generator is that repository's to check.
+    """
+    root = repo_root.resolve()
+    registry = target_paths(root)["registry"]
+    drift = stale_maps(render_maps(manifest_paths))
+    owner = str(load_yaml(registry).get("generated_by", "")) if registry.is_file() else GENERATOR_SCRIPT
+    if owner.endswith(GENERATOR_SCRIPT):
+        views = build_views(graph_from_manifests(manifest_paths), repo_root=root)
+        drift += check_views(views, {"registry": registry})
+    return drift
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
@@ -324,6 +431,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-registry",
         action="store_true",
         help="write/check only graph projections; leave the registry to its local owner",
+    )
+    parser.add_argument(
+        "--maps",
+        action="store_true",
+        help="also write/check one map per Runprogram beside its manifest",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
@@ -336,11 +448,14 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = args.repo_root.resolve()
     views = build_views(load_source(repo_root, args.input), repo_root=repo_root)
     targets = target_paths(repo_root, skip_registry=args.skip_registry)
+    maps = render_maps(discover_manifests(repo_root)) if args.maps else {}
     if args.write:
         write_views(views, targets)
+        for path, text in maps.items():
+            path.write_text(text, encoding="utf-8", newline="\n")
         drift, code = [], 0
     else:
-        drift = check_views(views, targets)
+        drift = check_views(views, targets) + stale_maps(maps)
         code = 1 if drift else 0
     result = {
         "result": "fail" if code else "pass",

@@ -1,15 +1,16 @@
 ---
 title: Runprogram README Template
-version: 0.3.0
+version: 0.3.1
 status: active
 license: Apache-2.0
 created: 2026-02-01
-updated: 2026-07-16
+updated: 2026-12-18
 owner: ai_ops
 related:
   - 00_Admin/guides/ai_operations/guide_workflows.md
   - 00_Admin/guides/ai_operations/guide_ai_ops_vocabulary.md
   - 00_Admin/specs/spec_run_family_composition.md
+  - 01_Resources/templates/workflows/run_family_map_template.md
 description: Template for runprogram README files.
 ---
 

@@ -44,9 +44,13 @@ consumes:
     version_constraint: ">=0.1.0"
     interface_constraint: "1"          # compatible with the provider's interface_version
     parameter_profile: default
-    route_order: 1
+    route_order: 1             # order within this consumer
+    summary: "<one line: why this entry is here>"
+    # when: {parameter: <name>, equals: <value>}   # or {receipt: <id>} or {operator_choice: <name>}
     optional: false
-    gates: []
+    gates: []                  # or - {gate: <label>, enforced_by: {step: <runbook_id>.<step_id>}}
+    # The enforcer must run before what it gates. Also: {operator_stop: <same form>},
+    # or {receipt: <name>} listed in this or an earlier edge's entry or exit artifacts.
     entry_artifacts: [<entry_artifact>]
     exit_artifacts: [<exit_artifact>]
     idempotency:
@@ -78,3 +82,9 @@ consumes:
 # entry_artifacts: []
 # parameter_profiles: {}
 # consumes: []          # runbooks MUST declare an empty consumes list
+# steps:                # only a Runbook orders scripts
+#   - step_id: <step_id>
+#     route_order: 1
+#     summary: <one line: the main point of the step>
+#     script: <repo-relative script path>      # or operator_stop: <the question>
+# libraries: []         # repo-relative helper scripts these steps import
