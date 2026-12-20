@@ -12,16 +12,81 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class EvidenceError(ValueError):
     """Provider evidence is missing, stale or inconsistent."""
+
+
+PLAN_RESTRICTION = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+
+
+class FeatureUnavailable(EvidenceError):
+    """GitHub explicitly reports the rules feature unavailable for this repository."""
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise EvidenceError("GitHub API redirect refused")
+
+
+def credential_api(endpoint: str, *, paginate: bool = False):
+    """Use the configured Git credential helper when gh has no usable login."""
+    match = re.fullmatch(r"repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[^?#]*)?", endpoint)
+    if not match:
+        raise EvidenceError("unsupported GitHub API endpoint")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}
+    try:
+        result = subprocess.run(
+            ["git", "credential", "fill"], input=f"protocol=https\nhost=github.com\npath={match[1]}.git\n\n",
+            capture_output=True, text=True, check=False, timeout=30, env=env,
+        )
+        fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        token = fields.get("password")
+        if result.returncode or not token:
+            raise EvidenceError("authenticated GitHub credential unavailable")
+        opener = build_opener(NoRedirect())
+        url = "https://api.github.com/" + endpoint + ("?per_page=100" if paginate else "")
+        pages = []
+        for _ in range(100):
+            request = Request(url, headers={"Authorization": "Bearer " + token,
+                                            "Accept": "application/vnd.github+json",
+                                            "User-Agent": "ai-ops-publication-preflight"})
+            try:
+                with opener.open(request, timeout=30) as response:
+                    data = json.load(response)
+                    link = response.headers.get("Link", "")
+            except HTTPError as exc:
+                try:
+                    message = json.load(exc).get("message", "")
+                except (ValueError, AttributeError):
+                    message = ""
+                if exc.code == 403 and message == PLAN_RESTRICTION:
+                    raise FeatureUnavailable(PLAN_RESTRICTION) from exc
+                raise EvidenceError(f"GitHub API request failed with HTTP {exc.code}") from exc
+            pages.append(data)
+            next_page = re.search(r'<([^>]+)>;\s*rel="next"', link) if paginate else None
+            if not next_page:
+                return pages if paginate else data
+            candidate = urlsplit(next_page[1])
+            if (candidate.scheme != "https" or candidate.netloc != "api.github.com"
+                    or candidate.path != urlsplit(url).path or candidate.fragment):
+                raise EvidenceError("unexpected GitHub pagination URL")
+            url = next_page[1]
+        raise EvidenceError("GitHub API pagination limit exceeded")
+    except (OSError, subprocess.SubprocessError, URLError, ValueError) as exc:
+        if isinstance(exc, EvidenceError):
+            raise
+        raise EvidenceError("authenticated GitHub API request unavailable") from exc
 
 
 def git(root: Path, *args: str) -> str:
@@ -50,13 +115,18 @@ def api(endpoint: str, *, paginate: bool = False, protection: bool = False):
         command.extend(["--paginate", "--slurp"])
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
-    except OSError as exc:
-        raise EvidenceError("GitHub CLI unavailable; use an authenticated provider snapshot") from exc
+    except OSError:
+        return credential_api(endpoint, paginate=paginate)
     try:
         value = json.loads(result.stdout)
-    except (ValueError, TypeError) as exc:
-        raise EvidenceError("GitHub API returned no usable JSON") from exc
+    except (ValueError, TypeError):
+        if result.returncode:
+            return credential_api(endpoint, paginate=paginate)
+        raise EvidenceError("GitHub API returned no usable JSON") from None
     if result.returncode:
+        if (re.search(r"\b403\b", result.stderr) and isinstance(value, dict)
+                and value.get("message") == PLAN_RESTRICTION):
+            raise FeatureUnavailable(PLAN_RESTRICTION)
         if (
             protection
             and re.search(r"\b404\b", result.stderr)
@@ -73,14 +143,21 @@ def fetch_snapshot(repository: str, branch: str) -> dict:
     encoded = quote(branch, safe="")
     repo = api(base)
     branch_data = api(f"{base}/branches/{encoded}")
-    pages = api(f"{base}/rules/branches/{encoded}", paginate=True)
+    unavailable = False
+    try:
+        pages = api(f"{base}/rules/branches/{encoded}", paginate=True)
+    except FeatureUnavailable:
+        if not plan_restriction_eligible(repo, branch_data):
+            raise EvidenceError("GitHub plan restriction lacks explicit unprotected branch evidence") from None
+        pages = []
+        unavailable = True
     if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
         raise EvidenceError("effective branch rules must be paginated arrays")
     legacy = None if legacy_disabled(branch_data) else api(
         f"{base}/branches/{encoded}/protection", protection=True
     )
-    return {
-        "source": "github_rest_effective_rules",
+    snapshot = {
+        "source": "github_rest_plan_restriction" if unavailable else "github_rest_effective_rules",
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "repository": repo,
         "branch": branch_data,
@@ -88,6 +165,16 @@ def fetch_snapshot(repository: str, branch: str) -> dict:
         "legacy_protection": legacy,
         "legacy_not_protected_response": legacy is None and not legacy_disabled(branch_data),
     }
+    if unavailable:
+        snapshot["rules_feature_unavailable"] = {"status": 403, "message": PLAN_RESTRICTION}
+    return snapshot
+
+
+def plan_restriction_eligible(repo: dict, branch: dict) -> bool:
+    """Require affirmative provider evidence for the narrowly supported plan restriction."""
+    return (isinstance(repo, dict) and repo.get("private") is True
+            and isinstance(repo.get("owner"), dict) and repo["owner"].get("type") == "User"
+            and isinstance(branch, dict) and branch.get("protected") is False and legacy_disabled(branch))
 
 
 def legacy_disabled(branch: dict) -> bool:
@@ -171,6 +258,11 @@ def resolve(snapshot: dict, repository: str, branch: str, now: datetime) -> dict
         raise EvidenceError("provider branch does not match the selected base")
     if not isinstance(target.get("protected"), bool) or not isinstance(rules, list):
         raise EvidenceError("branch protection or effective rules are unknown")
+    if "rules_feature_unavailable" in snapshot:
+        if (snapshot["rules_feature_unavailable"] != {"status": 403, "message": PLAN_RESTRICTION}
+                or not plan_restriction_eligible(repo, target) or rules
+                or "rulesets" in snapshot or snapshot.get("legacy_protection") is not None):
+            raise EvidenceError("GitHub plan restriction evidence is inconsistent")
     if "legacy_protection" not in snapshot:
         raise EvidenceError("legacy protection was not checked")
     legacy = snapshot["legacy_protection"]
