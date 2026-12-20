@@ -123,12 +123,11 @@ one project's raw package.
 
 ## 2.2) Runprogram Sequencing
 
-A runprogram sequences its runbundles in its colocated execution control graph
-(`execution_graph.yaml`); no separate queue file is kept. Keep runprogram roots focused on
-orchestration: shared runbundle and runbook implementations stay in their neutral canonical
-homes and are consumed by reference.
-
-Template starter: `01_Resources/templates/workflows/runprogram_readme_template.md`.
+Order a runprogram or runbundle's `consumes` entries by `route_order`.
+Only runbooks order scripts, through their manifest `steps`. A repeated
+provider has a distinct order and a summary explaining the repeat. Use
+`when` for a receipt, parameter equality or operator choice. A standalone
+runbundle is valid.
 
 ## 2.3) Run-Family Development and Promotion Workflow
 
@@ -210,7 +209,7 @@ Planning Outputs placement (required):
 - [ ] Success criteria defined
 ```
 
-When program artifacts exist, recommended read order is: Program Spec -> execution control graph (runprograms) or Execution Spine (workprograms) -> Runbook Planning Outputs.
+When program artifacts exist, recommended read order is: Program manifest -> optional execution control graph for branches or loops, or Execution Spine for workprograms -> Runbook Planning Outputs.
 
 Verification checklist failure handling:
 
@@ -256,11 +255,17 @@ evidence is never acceptable (see `spec_runbook_structure.md`).
 
 ## 4) Authoring rules
 
+Use the shortest clear artifact names. Keep run records in run logs. Run each
+stage once and validate its finished result once. Ask the operator once per
+judgment, and use the completion receipt to confirm the stage finished.
+Explain repeat entries in their summaries. A runbook's parameter profiles bind
+to step IDs without defining a second order.
+
 - Follow the markdown authoring rules and linting in `guide_markdown_authoring.md`.
 - Keep line length to 120 chars for prose.
 - Use `1.` for all ordered list items.
 - Keep assumptions and commitments explicit and separate.
-- If part of a program, include links to the spec, the program's control surface (runprogram `execution_graph.yaml` or workprogram `execution_spine.md`), and registry.
+- If part of a program, include links to the spec, the program's manifest and any control surface (runprogram `execution_graph.yaml` or workprogram `execution_spine.md`), and registry.
 - If a handoff is expected, include a compacted context block per
   `00_Admin/guides/ai_operations/guide_ai_operations_stack.md`.
 - Before drafting, scan 2-3 similar runbooks and match their depth; keep MVP scope unless a gap is proven.

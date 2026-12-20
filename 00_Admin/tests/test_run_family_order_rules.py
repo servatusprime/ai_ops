@@ -34,7 +34,9 @@ SCRIPT = "tools/do_work.py"
 def _manifest(root: Path, artifact_id: str, kind: str, **extra) -> None:
     folder = root / HOME / artifact_id
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "README.md").write_text(f"# {artifact_id}\n", encoding="utf-8")
+    headings = validator.README_HEADINGS.get(kind, ())
+    readme = f"# {artifact_id}\n\n" + "".join(f"## {heading}\n\n" for heading in headings)
+    (folder / "README.md").write_text(readme, encoding="utf-8")
     manifest = {
         "manifest_version": "0.1.0",
         "artifact_id": artifact_id,
@@ -241,7 +243,10 @@ def test_r5_leaves_a_locally_generated_registry_alone(repo):
     _write_views(repo)
     registry = repo / HOME / "run_family_registry.yaml"
     registry.write_text("generated_by: 00_Admin/scripts/own_generator.py\n", encoding="utf-8")
-    assert _findings(repo, "R5") == []
+    manifests = validator.discover_manifests(repo)
+    assert any("registry" in finding for finding in
+               validator.order_rule_findings(repo, manifests, {"R5"}, registry_owner="shared"))
+    assert validator.order_rule_findings(repo, manifests, {"R5"}, registry_owner="local") == []
 
 
 def test_r7_script_outside_every_runbook(repo):
@@ -264,3 +269,29 @@ def test_rules_are_off_unless_named(repo, capsys):
     assert validator.main(["--discover", "--repo-root", str(repo)]) == 0
     assert validator.main(["--discover", "--repo-root", str(repo), "--enable-rules", "R2"]) == 1
     assert "does not resolve" in capsys.readouterr().err
+
+
+def test_all_order_rules_are_available_through_cli(repo, capsys):
+    assert validator.ORDER_RULES == tuple(f"R{n}" for n in range(1, 8))
+    (repo / HOME / "rnb_shared/README.md").write_text("# Missing headings\n", encoding="utf-8")
+    result = validator.main(["--repo-root", str(repo), "--discover", "--enable-rules", "R4,R6"])
+    output = capsys.readouterr()
+    assert result == 1
+    assert "R4:" in output.err
+    assert "unknown rules" not in output.err
+
+
+def test_repo_validator_accepts_and_forwards_all_order_rules(repo, monkeypatch):
+    import subprocess
+    repo_validator = load_module("validate_repo_rules")
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
+    monkeypatch.setattr(repo_validator.subprocess, "run", run)
+    errors = []
+    repo_validator.check_run_family_graph_contract({"enable_rules": list(validator.ORDER_RULES)}, str(repo), errors)
+    assert errors == []
+    assert "--enable-rules=R1,R2,R3,R4,R5,R6,R7" in calls[0]
+    repo_validator.check_run_family_graph_contract({"enable_rules": ["R8"]}, str(repo), errors)
+    assert any("enable_rules" in error for error in errors)

@@ -27,13 +27,8 @@ Briefly describe why this runprogram exists and what it coordinates.
 
 ## Runbundles
 
-| Runbundle ID | Resolved Canonical Home | Constraint | Profile | Status |
-| --- | --- | --- | --- | --- |
-| `rnb_<bundle_id>` | `<repo-relative-path>` | `<version_constraint>` | `<parameter_profile>` | `<status>` |
-
-The colocated consumer manifest owns this runprogram's outgoing `consumes`
-edges. This table is a human projection and MUST match the manifest. A
-runbundle may be consumed by multiple runprograms without being copied.
+See the generated run-family map for navigation. The manifest owns the ordered
+runbundle references. A runbundle may be shared across programs.
 
 ## Execution Strategy
 
@@ -51,28 +46,12 @@ runbundle may be consumed by multiple runprograms without being copied.
 
 **Actor:** `executor`, `requestor`, `approver`, `external_operator`
 
-## Sequence Naming Contract
+## Sequence and Naming
 
-Use numbered runbook names for fixed-order execution across runbundles in this
-program:
-
-- ordered books: `rb_NN_<name>.md` (for example `rb_01_preflight.md`)
-- unordered books: `rb_<name>.md` (no sequence prefix)
-
-Rule:
-
-- If `execution_graph.yaml` encodes strict
-  order, apply `rb_NN_` naming for affected books.
-- If order is informal or parallel-safe, numbering is optional.
-
-Batch-sequenced parallel guidance:
-
-- For staged execution with parallel batches, define explicit batch gates in
-  `execution_graph.yaml`.
-- Runbooks may run in parallel within a batch only when `execution_mode` and
-  lock declarations allow it.
-- Rule: batch `NN+1` cannot start until all required runbooks in batch `NN`
-  satisfy completion gates.
+Use short, stable names for reusable artifacts. The manifest orders the
+consumed artifacts. Conditions and repeated entries belong there, with a
+summary explaining each repeat. Add a control graph only for branches, loops
+or handoffs. Keep run records in run logs.
 
 ## Staged Reconciliation and Identity Preservation (Conditional)
 
@@ -88,7 +67,7 @@ runbundles are independent and orderless.
 - **Explicit stage order and boundaries.** State the stage sequence and the
   boundary/relationship assumptions between stages (inputs may coincide,
   overlap, or differ; do not assume they coincide). Encode strict order in
-  `execution_graph.yaml` and apply `rb_NN_` naming.
+  the manifest using `route_order`.
 - **Per-stage acceptance disposition.** Each stage output carries a disposition:
   `candidate` -> `validated` (passed the stage's QA/residual checks) ->
   `accepted` (approved for downstream consumption). Downstream stages consume
@@ -105,16 +84,14 @@ Stage table starter:
 
 ## Authority Source
 
-- Membership authority: colocated `manifest.yaml` (the run-family discovery name;
-  do not use a `runprogram_manifest.yaml` variant)
-- Control-flow authority: colocated `execution_graph.yaml` (routing, gates,
-  bounded loops, escalation; see `spec_execution_control_graph.md`). Runprograms
-  use the control graph, not a work-family execution spine.
+The colocated manifest owns identity, membership and order. An optional
+control graph describes branches, loops and handoffs. Maps provide navigation
+and never control a run.
 
 ## CSCC Preflight
 
 - [ ] Consumer manifest IDs, constraints, profiles, and resolved homes are valid.
-- [ ] Runprogram README and `execution_graph.yaml` references are valid.
+- [ ] Runprogram README and manifest references are valid.
 - [ ] Runbundle inventory reflects current execution scope.
 - [ ] Compacted context source is known (runprogram or runbundle README).
 - [ ] Gate owners/approval mode are explicit.
@@ -140,4 +117,4 @@ Stage table starter:
 ## References
 
 - `<path/to/runbook_or_guide>`
-- `execution_graph.yaml` (colocated control surface; see `spec_execution_control_graph.md`)
+- Optional `execution_graph.yaml` (see `spec_execution_control_graph.md`)

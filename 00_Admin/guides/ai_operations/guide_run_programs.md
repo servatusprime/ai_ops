@@ -36,9 +36,9 @@ A runprogram:
 1. Coordinates a sequence of runbundles (which in turn coordinate runbooks).
 1. Defines run-order dependencies, batch gates, and checkpoints.
 1. Owns its outgoing `consumes` edges in a colocated `manifest.yaml`.
-1. Uses an authored execution control graph (`execution_graph.yaml`) to sequence
-   execution and hold gate visibility. A runprogram does not use a work-family
-   execution spine.
+1. Orders its runbundles in the manifest. An optional execution control graph
+   records branches, loops or agent handoffs. A runprogram does not use a
+   work-family execution spine.
 
 Runprograms are not runbooks and are not executed directly. They are the
 orchestration surface; the reusable implementations live in their own neutral
@@ -71,7 +71,7 @@ ergonomics, not for correctness.
 
 - **Folder-per-artifact.** Each runprogram, runbundle, and runbook is a folder
   holding its own `manifest.yaml` plus companions (the artifact doc, tests,
-  fixtures, and -- for a runprogram -- `execution_graph.yaml`). One bounded read
+  fixtures, and an optional `execution_graph.yaml`). One bounded read
   yields full context. Use one uniform manifest name (`manifest.yaml`),
   discovered under the approved canonical homes, as the single discovery
   contract; do not mix in `<name>.manifest.yaml` sidecars, which force a second
@@ -118,12 +118,9 @@ Each runprogram folder MUST include:
    idempotency/retry semantics). The edge's `interface_constraint` must be
    compatible with the provider identity's `interface_version`; the two field
    names are not interchangeable.
-1. **Execution control graph** (`execution_graph.yaml`) -- the authored control
-   surface: nodes (deterministic/agentic/operator), one reasoning owner, per-node
-   CSCC onboarding, handoff scopes, routing conditions, and bounded loops with
-   escalation. Authoritative for control flow (see
-   `00_Admin/specs/spec_execution_control_graph.md`). A runprogram uses the
-   control graph, not a work-family execution spine.
+2. **Execution control graph** (`execution_graph.yaml`, when needed) -- records
+   branches, bounded loops or agent handoffs. It agrees with manifest order.
+   See `00_Admin/specs/spec_execution_control_graph.md`.
 
 Optional:
 
@@ -153,7 +150,7 @@ Naming rules:
 00_Admin/runbooks/run_program_<program_id>/
   README.md
   manifest.yaml            # authoritative consumes edges (-> runbundles)
-  execution_graph.yaml     # authored control surface (routing/loops/escalation)
+  execution_graph.yaml     # optional control surface (branches/loops/handoffs)
 
 # consumed runbundles live in their own neutral homes and are
 # referenced by stable ID + resolved path, not copied under the program:
@@ -170,7 +167,7 @@ Naming rules:
 | --- | --- | --- |
 | Role | Groups and sequences runbooks | Coordinates runbundles across a program |
 | Authority | Colocated `manifest.yaml` (required) | Colocated `manifest.yaml` (required) |
-| Coordination | README | README + `execution_graph.yaml` |
+| Coordination | README | README + optional `execution_graph.yaml` |
 | Use when | Runbooks are frequently executed together | Multiple runbundles run in a required, gated order |
 | Home | One neutral `rnb_<bundle_name>/` home | One neutral `run_program_<program_id>/` home |
 
@@ -194,26 +191,14 @@ Naming rules:
 
 ## Graph surfaces
 
-A runprogram has two distinct graph surfaces; do not conflate them.
+The manifest owns run order. An optional authored control graph records
+branches, loops and handoffs where needed. Derived registry and map views
+provide navigation and impact lookup. They never control a run.
 
-- **Authored execution control graph** (`execution_graph.yaml`, colocated) is the
-  control surface. It declares nodes (deterministic/agentic/operator), one
-  reasoning owner, per-node CSCC onboarding, handoff scopes, routing conditions,
-  and bounded loops with escalation, and is authoritative for control flow. For
-  multi-route programs it is the routing authority (named `routes` with
-  per-route node profiles); `critical: true` edges pin fail-closed control sets.
-  See
-  `00_Admin/specs/spec_execution_control_graph.md` and
-  `01_Resources/templates/workflows/execution_graph_template.yaml`. Validate with:
-
-  ```powershell
-  python 00_Admin/scripts/validate_run_family_graph.py --execution-graph run_program_<id>/execution_graph.yaml
-  ```
-
-- **Derived composition/impact views** (`00_Admin/runbooks/run_family_registry.yaml`
-  and the graph views under `00_Admin/reports/generated/graphs/`) are
-  non-authoritative lookup layers generated from the manifests. They answer "what
-  exists / who consumes whom / who is affected," never "what runs next."
+Use the shortest clear names for reusable artifacts. Keep run records in run
+logs. Run each stage once, check its result once and ask the operator once per
+judgment. Use the completion receipt to establish that a stage finished.
+Explain any repeated entry in its summary.
 
 Keep the derived views current: manifests are the authored input; after adding or
 changing a `manifest.yaml`, regenerate the derived views and validate them.

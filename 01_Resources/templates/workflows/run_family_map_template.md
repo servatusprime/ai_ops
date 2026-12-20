@@ -15,7 +15,7 @@ related:
 
 # Map: {program_id}
 
-For finding your way only. It never controls a run: run from the manifests and a run lock.
+For finding your way only. Run from the manifests and a run lock.
 
 ## Sequence
 
