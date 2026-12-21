@@ -1716,3 +1716,24 @@ future_work_completion:
   - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb_vs035_active_gate_contract_completion_01_2026-12-16.md
   review_provenance: independent
 ```
+
+### Future-work completion receipt: 6709e3fb-0e0d-4e23-9e48-d3e3d68cc965
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261218_02
+  run_id: 6709e3fb-0e0d-4e23-9e48-d3e3d68cc965
+  status: success
+  exit_code: 0
+  scope_sha256: 5cd2c5ea631e9e269f31fd5fe93956115d58196ee8e38ae62ecff915f51b93fa
+  completion_artifact_sha256: d2a99b64824c952fb6e925bdc878fe6019ee3bee6a73c7809c1da9ded47039a1
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_run_family_contract_01_2026-12-18.md
+  completion_state: ready_for_receipt
+  actor: codex
+  scorecard_source_sha256: 6db24ed876316a4307025c32929c4a665f9021f13fc656d30bc454ecb5abc0a0
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/review_run_family_contract_completion.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/review_run_family_contract_completion.md
+  review_provenance: independent
+```
