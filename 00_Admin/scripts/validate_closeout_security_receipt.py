@@ -9,6 +9,7 @@ floor, and rejects development-only worktree receipts.
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import fnmatch
 import hashlib
@@ -754,6 +755,57 @@ def scan_text(path: str, data: bytes, config: dict[str, Any]) -> tuple[str, list
     patterns += list(config.get("additional_tripwires", []))
     hits = [pattern for pattern in patterns if re.search(pattern, text)]
     return ("candidate" if hits else "clean"), hits
+
+
+WRITE_TRIPWIRE = r"(?i)\b(?:write_text|write_bytes|unlink|remove|move)\s*\("
+
+
+def routine_write_resolved(row: dict[str, Any], data: bytes, config: dict[str, Any]) -> bool:
+    """Accept only explicitly reviewed Python write calls with bound scope notes.
+
+    The reviewer establishes destination safety. Syntax alone cannot establish it.
+    """
+    if config.get("routine_write_review", {}).get("enabled") is not True:
+        return False
+    path = str(row.get("path", ""))
+    if (row.get("tier") != "T1" or row.get("file_kind") != "text"
+            or row.get("mode") not in {"100644", "100755"}
+            or row.get("review_basis") != "full_content"
+            or row.get("review_method") != "full-file-plus-diff"
+            or not path.endswith(".py") or forced_t2(path, config)
+            or path_is_protected(path, set(), ("00_Admin/scripts/closeout_security_",
+                                               "00_Admin/scripts/validate_closeout_security_",
+                                               "00_Admin/scripts/record_closeout_security_"))
+            or row.get("finding_refs") != [WRITE_TRIPWIRE]):
+        return False
+    notes = str(row.get("coverage_notes", ""))
+    if note_value(notes, "candidate_resolution") != "routine_write":
+        return False
+    scope = re.search(r"(?:^|;)\s*routine_write_scope\s*=\s*([^;]+)", notes)
+    if not scope or len(scope.group(1).strip()) < 24:
+        return False
+    try:
+        text = data.decode("utf-8")
+        tree = ast.parse(text)
+    except (UnicodeError, SyntaxError, ValueError, RecursionError):
+        return False
+    calls = {(node.func.end_lineno, node.func.end_col_offset)
+             for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute)
+             and node.func.attr in {"write_text", "write_bytes"}}
+    matched_lines = set()
+    for match in re.finditer(WRITE_TRIPWIRE, text):
+        name = re.match(r"(write_text|write_bytes)", match.group(), re.IGNORECASE)
+        if not name:
+            return False
+        line = text.count("\n", 0, match.start()) + 1
+        start = text.rfind("\n", 0, match.start()) + 1
+        column = len(text[start:match.start() + len(name.group())].encode("utf-8"))
+        if (line, column) not in calls:
+            return False
+        matched_lines.add(line)
+    expected = ",".join(str(line) for line in sorted(matched_lines))
+    return bool(expected and note_value(notes, "routine_write_lines") == expected)
 
 
 def note_value(notes: str, key: str) -> str | None:
@@ -1757,10 +1809,13 @@ def main() -> int:
                 )
             ):
                 fail(f"binary/generated row lacks generator, parser, or render evidence: {path}")
+            if note_value(str(row.get("coverage_notes", "")), "candidate_resolution") == "routine_write":
+                if row.get("prepass_status") != "candidate" or not routine_write_resolved(row, data, config):
+                    fail(f"invalid routine-write review evidence: {path}")
             if row.get("prepass_status") == "candidate" and (
                 not row.get("finding_refs")
                 or note_value(str(row.get("coverage_notes", "")), "candidate_resolution")
-                not in {"resolved", "accepted", "closed", "waived"}
+                not in {"resolved", "accepted", "closed", "waived", "routine_write"}
             ):
                 fail(f"candidate pre-pass row lacks finding references or resolution: {path}")
     packet_by_path: dict[str, list[dict[str, Any]]] = {}
@@ -1870,7 +1925,10 @@ def main() -> int:
                 config=config,
             )
         if args.gate and str(receipt["receipt_version"]) == "0.2.0":
-            candidate_rows = [row for row in rows if row.get("prepass_status") == "candidate"]
+            candidate_rows = [
+                row for row in rows if row.get("prepass_status") == "candidate"
+                and note_value(str(row.get("coverage_notes", "")), "candidate_resolution") != "routine_write"
+            ]
             has_structured_deletion = any(row.get("review_basis") == "structured_deleted_data" for row in rows)
             if has_structured_deletion or candidate_rows:
                 validate_review_approval(receipt.get("review_approval"), str(receipt["scope_lock_sha256"]))

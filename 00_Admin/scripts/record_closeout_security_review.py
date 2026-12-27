@@ -141,7 +141,11 @@ def attach_candidate_approval(repo: Path, receipt: dict[str, Any], evidence_path
         fail("candidate approval evidence has missing or unknown fields")
     if approval_evidence.get("candidate_approval_version") != "1.0.0":
         fail("candidate approval evidence must declare candidate_approval_version=1.0.0")
-    candidate_rows = [row for row in receipt["rows"] if row.get("prepass_status") == "candidate"]
+    candidate_rows = [
+        row for row in receipt["rows"]
+        if row.get("prepass_status") == "candidate"
+        and validator.note_value(str(row.get("coverage_notes", "")), "candidate_resolution") != "routine_write"
+    ]
     if not candidate_rows:
         fail("receipt has no candidate rows requiring owner approval")
     evidence_hash = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
