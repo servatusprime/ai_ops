@@ -1,8 +1,8 @@
 ---
 title: Closeout Security Review
-version: 0.4.1
+version: 0.4.2
 status: active
-last_updated: 2026-12-15
+last_updated: 2026-12-19
 owner: ai_ops
 ---
 
@@ -229,7 +229,27 @@ independent evidence.
    subsequent ai_ops closeouts. Deterministic receipts use schema 0.4.0 and
    must retain their non-pass disposition in the trailer.
 
-Reviewer-read candidate rows have a separate, approval-bound path. Each
+With policy version 0.10.0 or later and routine_write_review enabled, a T1
+Python text file reviewed in full whose only tripwire is the generic write pattern may use
+`candidate_resolution=routine_write`. The reviewer must inspect the full
+file and diff, verify every write destination and its input provenance, and
+record `routine_write_lines=12,18` (all matching lines in ascending order)
+and `routine_write_scope=<concrete destinations and containment evidence>`
+in coverage_notes, separated by semicolons. Name each destination, its source
+of path input, and the containment check or fixed path that confines it to
+the approved output scope. Delta-only reviews cannot use this resolution.
+If the prepass emits `delta_with_baseline`, use a fresh receipt and packet
+path to obtain a full-content review before requesting the exemption.
+The validator checks the exact
+line list against actual Python attribute calls and rejects destructive
+matches, other signals, protected paths, and non-Python content. Syntax
+cannot establish destination safety. Escalate uncertain, sensitive,
+out-of-scope, destructive or provider-access writes for owner approval.
+T2 and deterministic admission requirements remain unchanged. The reviewer
+must report unsafe behavior as needs_work. The previous policy applies until
+the new policy has landed through the first-landing gate.
+
+Other reviewer-read candidate rows have an approval-bound path. Each
 candidate must have full reviewer coverage and a `candidate_resolution` note.
 The owner decision must bind the exact candidate path and file SHA-256 plus the
 receipt's `scope_lock_sha256`. Store that decision in a separate YAML evidence

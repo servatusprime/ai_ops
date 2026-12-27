@@ -33,6 +33,69 @@ RECORDER = load("record_closeout_security_review", "00_Admin/scripts/record_clos
 
 
 class CloseoutSecurityReceiptTests(unittest.TestCase):
+    def test_staged_gate_requires_full_review_for_routine_write(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            policy = repo / "00_Admin/configs/closeout_security_tiers.yaml"
+            policy.parent.mkdir(parents=True)
+            policy.write_bytes((ROOT / policy.relative_to(repo)).read_bytes())
+            source = repo / "report.py"
+            source.write_text("from pathlib import Path\nPath('out.txt').write_text('one')\n", encoding="utf-8")
+            for command in (
+                ["git", "init", "--quiet"],
+                ["git", "config", "user.email", "test@example.invalid"],
+                ["git", "config", "user.name", "Closeout Test"],
+                ["git", "add", "."],
+                ["git", "commit", "--quiet", "-m", "fixture"],
+            ):
+                subprocess.run(command, cwd=repo, check=True, capture_output=True)
+
+            receipt = repo / "receipt.yaml"
+            prepass = ROOT / "00_Admin/scripts/closeout_security_prepass.py"
+            validator = ROOT / "00_Admin/scripts/validate_closeout_security_receipt.py"
+
+            def generate(mode: str) -> dict:
+                result = subprocess.run(
+                    [sys.executable, str(prepass), "--repo-root", str(repo), "--source", mode,
+                     "--receipt-path", str(receipt), "--packet-path", str(repo / "packet.md"), "report.py"],
+                    cwd=repo, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                return yaml.safe_load(receipt.read_text(encoding="utf-8"))
+
+            def attest(data: dict, method: str) -> None:
+                row = data["rows"][0]
+                row.update(coverage="fully_reviewed", disposition="pass", reviewer="Primary",
+                           review_method=method)
+                row["coverage_notes"] += (
+                    "; candidate_resolution=routine_write; routine_write_lines=2; "
+                    "routine_write_scope=Fixed output path within the approved fixture directory"
+                )
+                self._write_receipt(receipt, data)
+
+            def gate() -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    [sys.executable, str(validator), "--repo-root", str(repo), "--receipt", str(receipt),
+                     "--gate", "--staged"], cwd=repo, capture_output=True, text=True, check=False,
+                )
+
+            baseline = generate("staged")
+            attest(baseline, "full-file-plus-diff")
+            source.write_text(source.read_text(encoding="utf-8").replace("'one'", "'two'"), encoding="utf-8")
+            subprocess.run(["git", "add", "report.py"], cwd=repo, check=True)
+            delta = generate("staged")
+            self.assertEqual("delta_with_baseline", delta["rows"][0]["review_basis"])
+            attest(delta, "delta-plus-baseline")
+            rejected = gate()
+            self.assertNotEqual(0, rejected.returncode)
+            self.assertIn("invalid routine-write review evidence", rejected.stderr)
+
+            receipt.unlink()
+            full = generate("staged")
+            attest(full, "full-file-plus-diff")
+            accepted = gate()
+            self.assertEqual(0, accepted.returncode, accepted.stderr)
+
     def _head_hook_repo(self, root: Path) -> tuple[Path, dict[str, str]]:
         repo = root / "repo"
         repo.mkdir()
@@ -1619,6 +1682,48 @@ class CloseoutSecurityReceiptTests(unittest.TestCase):
             )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("no receipt", result.stdout)
+
+
+class RoutineWriteReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {"routine_write_review": {"enabled": True}}
+        self.data = b"from pathlib import Path\nPath('out.txt').write_text('ok')\n"
+        self.row = {
+            "path": "scripts/report.py",
+            "tier": "T1",
+            "file_kind": "text",
+            "mode": "100644",
+            "review_basis": "full_content",
+            "review_method": "full-file-plus-diff",
+            "finding_refs": [VALIDATOR.WRITE_TRIPWIRE],
+            "coverage_notes": ("candidate_resolution=routine_write; routine_write_lines=2; "
+                               "routine_write_scope=Output confined to the approved report directory"),
+        }
+
+    def test_bound_write_review(self):
+        self.assertTrue(VALIDATOR.routine_write_resolved(self.row, self.data, self.config))
+
+    def test_rejects_unbound_or_unsafe_evidence(self):
+        for data in (self.data + b"Path('x').unlink()\n",
+                     self.data + b"remove('x')\n",
+                     self.data + b"# write_text(\n",
+                     b"invalid python !!!",
+                     self.data + b"Path('x').write_bytes(b'x')\n"):
+            with self.subTest(data=data):
+                self.assertFalse(VALIDATOR.routine_write_resolved(self.row, data, self.config))
+        for change in (
+            {"tier": "T2"}, {"path": "00_Admin/configs/example.py"},
+            {"path": "00_Admin/Scripts/Closeout_Security_Review_Helper.py"}, {"mode": "120000"},
+            {"path": "scripts/report.md"}, {"file_kind": "deleted"},
+            {"review_basis": "delta_with_baseline", "review_method": "delta-plus-baseline"},
+            {"review_method": "delta-plus-baseline"},
+            {"finding_refs": [VALIDATOR.WRITE_TRIPWIRE, "network"]},
+            {"coverage_notes": "candidate_resolution=routine_write; routine_write_lines=3; routine_write_scope=output"},
+            {"coverage_notes": "candidate_resolution=routine_write; routine_write_lines=2"},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(VALIDATOR.routine_write_resolved(self.row | change, self.data, self.config))
+        self.assertFalse(VALIDATOR.routine_write_resolved(self.row, self.data, {}))
 
 
 if __name__ == "__main__":
