@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -45,6 +47,13 @@ WORKBOOK = (
 
 
 class FutureWorkCompletionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clean_env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        clean_env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        git_env = mock.patch.dict(os.environ, clean_env, clear=True)
+        git_env.start()
+        self.addCleanup(git_env.stop)
+
     def _fixture(self, registry_id: str) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, Path, Path]:
         temp_dir = tempfile.TemporaryDirectory()
         root = Path(temp_dir.name)
@@ -81,12 +90,77 @@ class FutureWorkCompletionTests(unittest.TestCase):
     def test_verdict_parser_canonicalizes_bold_counted_verdict(self) -> None:
         self.assertEqual(
             ["acceptable with notes"],
-            MODULE._review_verdicts("**Verdict: Acceptable with notes** (counts)\n"),
+            MODULE._review_verdicts("**Verdict: Acceptable with notes**\n"),
         )
 
     def test_verdict_parser_reports_unknown_verdict_with_line_number(self) -> None:
         with self.assertRaisesRegex(MODULE.CompletionError, "line 1"):
             MODULE._review_verdicts("Verdict: Maybe\n")
+
+    def test_verdict_parser_rejects_noncanonical_and_ambiguous_lines(self) -> None:
+        invalid = (
+            "Verdict: PASS (2 blockers open)\n",
+            "Verdict: PASS with notes\n",
+            "# Verdict: Needs revision\n",
+            "- Verdict: PASS\n",
+            "1. Verdict: PASS\n",
+            "> Verdict: PASS\n",
+            "• Verdict: PASS\n",
+            "`Verdict: PASS`\n",
+            "Verdict: PASS\nVerdict: Needs revision\n",
+            "Verdict: PASS\n\n```text\nexample\n",
+        )
+        for text in invalid:
+            with self.subTest(text=text), self.assertRaises(MODULE.CompletionError):
+                MODULE._review_verdicts(text)
+
+    def test_verdict_parser_accepts_one_canonical_markdown_verdict(self) -> None:
+        self.assertEqual(["pass"], MODULE._review_verdicts("**Verdict: PASS**\n"))
+        self.assertEqual(["acceptable with notes"], MODULE._review_verdicts("Verdict: Acceptable with notes\n"))
+
+    def test_verdict_parser_ignores_indented_code_and_html_comments(self) -> None:
+        self.assertEqual([], MODULE._review_verdicts("    Verdict: PASS\n"))
+        self.assertEqual([], MODULE._review_verdicts("<!-- Verdict: PASS -->\n"))
+        self.assertEqual([], MODULE._review_verdicts("<!--\nVerdict: PASS\n-->\n"))
+        with self.assertRaisesRegex(MODULE.CompletionError, "raw HTML"):
+            MODULE._review_verdicts("<div hidden>\nVerdict: PASS\n</div>\n")
+        with self.assertRaisesRegex(MODULE.CompletionError, "raw HTML"):
+            MODULE._review_verdicts(
+                "<div hidden>\nVerdict: PASS (historical suffix)\n</div>\n",
+                allow_legacy=True,
+            )
+        self.assertEqual(
+            ["acceptable with notes"],
+            MODULE._review_verdicts("<!-- Verdict: PASS -->\nVerdict: Acceptable with notes\n"),
+        )
+
+    def test_verdict_parser_does_not_count_fences_inside_comments(self) -> None:
+        self.assertEqual(
+            ["pass"],
+            MODULE._review_verdicts("<!-- ``` hidden -->\nVerdict: PASS\n"),
+        )
+
+    def test_legacy_verdict_parse_requires_explicit_compatibility_mode(self) -> None:
+        legacy = "Verdict: PASS (2 blockers open)\n"
+        with self.assertRaises(MODULE.CompletionError):
+            MODULE._review_verdicts(legacy)
+        self.assertEqual(["pass"], MODULE._review_verdicts(legacy, allow_legacy=True))
+
+    def test_legacy_verdict_compatibility_requires_exact_hash_bound_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            review = root / "review.md"
+            review.write_text("Verdict: PASS (historical suffix)\n", encoding="utf-8")
+            digest = MODULE._sha256_file(review)
+            manifest = [{"path": "review.md", "sha256": digest}]
+            self.assertEqual(
+                {"review.md"},
+                MODULE._hash_bound_review_refs(root, manifest, ["review.md"]),
+            )
+            review.write_text("Verdict: PASS\n", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.CompletionError, "bytes changed"):
+                MODULE._hash_bound_review_refs(root, manifest, ["review.md"])
+            self.assertEqual(set(), MODULE._hash_bound_review_refs(root, manifest, []))
 
     def test_independent_review_cannot_claim_the_completion_actor(self) -> None:
         temp_dir, root, registry, log, scorecard = self._fixture("fw_20261023_89")
@@ -570,8 +644,9 @@ class FutureWorkCompletionTests(unittest.TestCase):
 
     def test_external_canonical_path_is_rejected(self) -> None:
         temp_dir, root, _registry, log, scorecard = self._fixture("fw_20261023_95")
+        outside_dir = tempfile.TemporaryDirectory()
         try:
-            outside = Path(temp_dir.name).parent / "outside-registry.yaml"
+            outside = Path(outside_dir.name) / "outside-registry.yaml"
             outside.write_text("entries: []\n", encoding="utf-8")
             with self.assertRaises(MODULE.CompletionError):
                 MODULE.complete(
@@ -589,57 +664,72 @@ class FutureWorkCompletionTests(unittest.TestCase):
                     packet_root=root / "packets",
                 )
         finally:
-            if outside.exists():
-                outside.unlink()
+            outside_dir.cleanup()
             temp_dir.cleanup()
 
     def test_stale_journal_blocks_and_recovery_restores_target(self) -> None:
-        temp_dir, root, registry, _log, _scorecard = self._fixture("fw_20261023_96")
+        temp_dir, root, registry, log, scorecard = self._fixture("fw_20261023_96")
         try:
             packet_root = root / "packets"
-            receipt_dir = packet_root / "test-recovery"
-            receipt_dir.mkdir(parents=True)
-            backup = receipt_dir / "registry.before"
+            run_id = "00000000-0000-4000-8000-000000000a96".upper()
+            receipt_dir = packet_root / root.name / run_id
+            targets = [
+                ("registry", registry, True, registry.read_bytes()),
+                ("run_log", log, log.exists(), log.read_bytes() if log.exists() else b""),
+                ("scorecard", scorecard, scorecard.exists(), scorecard.read_bytes() if scorecard.exists() else b""),
+            ]
+            after = {
+                "registry": MODULE._sha256(b"entries:\n"),
+                "run_log": MODULE._sha256(b"new log"),
+                "scorecard": MODULE._sha256(b"new scorecard"),
+            }
+            journal = MODULE._prepare_transaction(receipt_dir, targets, run_id, after)
             original = registry.read_bytes()
-            backup.write_bytes(original)
-            registry.write_text("entries:\n", encoding="utf-8")
-            journal = receipt_dir / "transaction_journal.yaml"
-            journal.write_text(
-                yaml.safe_dump(
-                    {
-                        "version": "0.1.0",
-                        "run_id": "00000000-0000-4000-8000-000000000096",
-                        "phase": "prepared",
-                        "targets": [
-                            {
-                                "name": "registry",
-                                "path": str(registry),
-                                "existed": True,
-                                "sha256": MODULE._sha256(original),
-                                "backup": str(backup),
-                            }
-                        ],
-                    },
-                    sort_keys=False,
-                ),
-                encoding="utf-8",
+            registry.write_bytes(b"entries:\n")
+            recovery = dict(
+                registry_path=registry, run_log_path=log,
+                scorecard_path=scorecard, packet_root=packet_root,
             )
             with self.assertRaises(MODULE.CompletionError):
                 MODULE.complete(
-                    repo=root,
-                    registry_path=registry,
-                    run_log_path=root / "00_Admin" / "logs" / "log_workbook_run.md",
-                    scorecard_path=root / "00_Admin" / "backlog" / "future_work_scorecard.md",
-                    registry_id="fw_20261023_96",
+                    repo=root, registry_path=registry, run_log_path=log,
+                    scorecard_path=scorecard, registry_id="fw_20261023_96",
                     completion_workbook="90_Sandbox/ai_workbooks/wb_test_01.md",
-                    artifacts=[],
-                    status="pending",
-                    exit_code=1,
-                    actor="test-operator",
-                    run_id="00000000-0000-4000-8000-000000000096",
-                    packet_root=packet_root,
+                    artifacts=[], status="pending", exit_code=1, actor="test-operator",
+                    run_id=run_id, packet_root=packet_root,
                 )
-            MODULE.recover_journal(root, journal)
+            original_journal = journal.read_bytes()
+            other = root / "unrelated.txt"
+            other.write_text("preserve", encoding="utf-8")
+            for field, value in (
+                ("path", str(other)),
+                ("backup", str(other)),
+                ("sha256", "0" * 64),
+            ):
+                with self.subTest(field=field):
+                    data = yaml.safe_load(original_journal)
+                    data["targets"][0][field] = value
+                    journal.write_text(yaml.safe_dump(data), encoding="utf-8")
+                    with self.assertRaises(MODULE.CompletionError):
+                        MODULE.recover_journal(root, journal, **recovery)
+                    self.assertEqual(other.read_text(encoding="utf-8"), "preserve")
+                    self.assertEqual(registry.read_text(encoding="utf-8"), "entries:\n")
+            journal.write_bytes(original_journal)
+            scorecard.parent.mkdir(parents=True, exist_ok=True)
+            scorecard.write_bytes(b"unrelated later edit")
+            with self.assertRaises(MODULE.CompletionError):
+                MODULE.recover_journal(root, journal, **recovery)
+            self.assertEqual(registry.read_bytes(), b"entries:\n")
+            if targets[2][2]:
+                scorecard.write_bytes(targets[2][3])
+            else:
+                scorecard.unlink()
+            receipt = receipt_dir / "future_work_completion.yaml"
+            receipt.write_text("preserve", encoding="utf-8")
+            with self.assertRaises(MODULE.CompletionError):
+                MODULE.recover_journal(root, journal, **recovery)
+            receipt.unlink()
+            MODULE.recover_journal(root, journal, **recovery)
             self.assertEqual(original, registry.read_bytes())
             self.assertFalse(receipt_dir.exists())
         finally:

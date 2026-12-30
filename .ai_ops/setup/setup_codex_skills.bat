@@ -79,12 +79,12 @@ if /I "%~1"=="--dry-run" (
   goto parse_args
 )
 if /I "%~1"=="--approve-preview" (
-  shift
-  if "%~1"=="" (
+  if "%~2"=="" (
     echo --approve-preview requires the token printed by a prior dry run.
     exit /b 1
   )
-  set "approve_preview=%~1"
+  set "approve_preview=%~2"
+  shift
   shift
   goto parse_args
 )
@@ -190,13 +190,13 @@ if exist "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" (
   where python >nul 2>&1
   if not errorlevel 1 (
     if /I "!scope!"=="workspace" (
-      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets claude codex --scope workspace --install-root "!WORKSPACE_ROOT!" !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
+      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets codex --scope workspace --install-root "!WORKSPACE_ROOT!" !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
     ) else if /I "!scope!"=="user" (
       REM user scope needs an absolute pointer -- %USERPROFILE% has no
       REM fixed relative path back to the repo.
-      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets claude codex --scope user --install-root "%USERPROFILE%" !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
+      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets codex --scope user --install-root "%USERPROFILE%" !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
     ) else (
-      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets plugin claude codex --scope repo !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
+      python "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" --targets codex --scope repo !gen_compat_arg! !gen_dry_arg! !gen_approval_arg!
     )
     set "generator_status=!ERRORLEVEL!"
     if "!generator_status!"=="0" (
@@ -210,15 +210,6 @@ if exist "%REPO_ROOT%\00_Admin\scripts\generate_workflow_exports.py" (
 if "!ran_generator!"=="1" (
   echo Generated Codex wrappers via generate_workflow_exports.py.
   echo Primary install target: !PRIMARY_SKILLS_DIR!
-  REM This call also includes the "claude" target and writes
-  REM .claude\skills\ alongside .agents\skills\ -- disclose it explicitly.
-  if /I "!scope!"=="workspace" (
-    echo Also wrote Claude-surface skills to: !WORKSPACE_ROOT!\.claude\skills
-  ) else if /I "!scope!"=="user" (
-    echo Also wrote Claude-surface skills to: %USERPROFILE%\.claude\skills
-  ) else (
-    echo Also wrote Claude-surface skills to: %REPO_ROOT%\.claude\skills
-  )
   if "!install_compat!"=="1" (
     echo Compatibility install target: !COMPAT_SKILLS_DIR!
   ) else (
@@ -233,7 +224,8 @@ if "!ran_generator!"=="1" (
   echo   Skip confirmation prompt:        .ai_ops\setup\setup_codex_skills.bat --force
   echo   Preview only:                    .ai_ops\setup\setup_codex_skills.bat --dry-run
   echo.
-  echo In Codex VS Code chat, type "$" to browse skills or run "/skills".
+  echo Codex Desktop: type / to browse enabled skills, or $ to open the skill picker.
+  echo Codex CLI or IDE extension: use /skills or type $skill-name.
   endlocal
   exit /b 0
 )

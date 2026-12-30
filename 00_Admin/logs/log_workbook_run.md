@@ -1654,27 +1654,6 @@ future_work_completion:
   review_provenance: independent
 ```
 
-### Future-work completion receipt: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
-
-```yaml
-future_work_completion:
-  registry_id: fw_20261211_01
-  run_id: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
-  status: success
-  exit_code: 0
-  scope_sha256: 68abb302b6c0bc44459b7d7bd856fb72bf70bc97fceab2c70a0421dc1e85e132
-  completion_artifact_sha256: b9c17c7e0e00518720d3445a7fdc2b8dfdcf77e74be61b7c205959e69a245d44
-  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
-  completion_state: ready_for_receipt
-  actor: Codex coordinator
-  scorecard_source_sha256: 7a74941acf066243df77f94d4cb3439e08c6109556342449d60a3107e6425285
-  evidence_refs:
-  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
-  review_refs:
-  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
-  review_provenance: independent
-```
-
 ### Future-work completion receipt: 165948e8-f6f4-4995-bf83-eae8daa498c8
 
 ```yaml
@@ -1693,6 +1672,27 @@ future_work_completion:
   - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
   review_refs:
   - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb02_completion_2026-12-17.md
+  review_provenance: independent
+```
+
+### Future-work completion receipt: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
+
+```yaml
+future_work_completion:
+  registry_id: fw_20261211_01
+  run_id: 5121c663-39ef-49f7-b9b1-ce6ddf02d47c
+  status: success
+  exit_code: 0
+  scope_sha256: 68abb302b6c0bc44459b7d7bd856fb72bf70bc97fceab2c70a0421dc1e85e132
+  completion_artifact_sha256: b9c17c7e0e00518720d3445a7fdc2b8dfdcf77e74be61b7c205959e69a245d44
+  completion_workbook: 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/wb_01_consequential_handoff_crosscheck.md
+  completion_state: ready_for_receipt
+  actor: Codex coordinator
+  scorecard_source_sha256: 7a74941acf066243df77f94d4cb3439e08c6109556342449d60a3107e6425285
+  evidence_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
+  review_refs:
+  - 90_Sandbox/ai_workbooks/wb_ai_ops_future_work_01_2026-12-11/review_wb01_completion_2026-12-17.md
   review_provenance: independent
 ```
 

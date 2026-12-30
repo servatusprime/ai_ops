@@ -2,7 +2,7 @@
 description: Prepare a read-only closeout packet, then publish through exact approval-gated commit, push, and PR-merge steps.
 name: closeout
 kind: workflow
-version: 0.10.3
+version: 0.10.4
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -113,6 +113,17 @@ are evidence only and never grant write authority.
 
 ## Steps
 
+### Hook preflight before approval
+
+Use the trusted preflight in `work_savepoint.md` before freezing security
+evidence and presenting publication approval. Run only read-only diagnostics or
+explicitly trusted HEAD-bound checks that cannot load projected hooks,
+configuration, or code. Record deferred checks for the approved packet applier.
+Route any fixes to `/work`, then rebuild the projected tree and receipt.
+Closeout remains read-only during preparation. Publish through
+`apply_closeout_packet.py` and the approved push route, preserving unrelated
+edits and all installed hooks.
+
 ### Closeout evidence preflight
 
 Before the archive decision, update the active status and checkpoint notes, harvest
@@ -152,7 +163,7 @@ In direct ai_ops mode, validate `.ai_ops/local/config.yaml` with
 `00_Admin/scripts/op_validate_config.py` before running its
 `savepoint_validation.minimum_commands`. In governed mode, run
 `python 00_Admin/scripts/run_governed_repo_quality_gate.py --repo-root <repo_root>
--workspace-root <workspace_root>`; it resolves the target registration,
+--workspace-root <workspace_root>`; it resolves the target registration,
 validates the configured argv arrays, uses the trusted interpreter with
 `shell=False`, and executes with the selected repo as `cwd`. The target may be
 named as `<governed_repo>` from the workspace root or passed as an absolute path; do
@@ -461,8 +472,24 @@ normative source for the shared security admission contract, including
 HEAD-bound first landing, delta/baseline limits, reviewer provenance, receipt
 binding, and the `Closeout-Security` trailer. A receipt-sync-only commit still
 requires a new HEAD-bound receipt. Record `admission_mode`, `policy_source`,
-receipt path, and disposition. A manual waiver, skip, or unrecorded bypass is
+receipt path, and disposition. An unrecorded manual waiver, skip, or bypass is
 not an admission result.
+
+For known pre-pass candidates, deterministic admission remains
+`split_required` and cannot pass the gate. In reviewer-read mode, every candidate
+requires full reviewer coverage. An eligible Python `routine_write` may pass
+with the validator's exact write-line and destination-scope evidence. All other
+candidates require an explicit owner-approved resolution bound to the exact
+path, file SHA-256, and receipt `scope_lock_sha256`. Put the
+owner decision in a separate YAML evidence file outside the frozen include set
+with `candidate_approval_version: 1.0.0`, the scope lock, decision, owner, a
+quoted timezone-qualified ISO timestamp, and an exact `candidate_dispositions` list (`path`, `sha256`,
+`resolution`, and concrete `rationale` per row). The row's
+`candidate_resolution` note must match. Use
+`record_closeout_security_review.py --candidate-approval-evidence <path>` to
+attach and hash-bind that owner evidence; the gate verifies the evidence bytes,
+scope, candidate set, paths, digests, resolutions, and rationales. A waiver does
+not bypass reviewer-read admission or a target policy/hook.
 
 ## Publication Command Registry
 
@@ -471,7 +498,7 @@ Preparation may describe commands; mutation requires the approval rows below.
 | Action | Fixed form | Gate |
 | --- | --- | --- |
 | stage | `git -C <repo> add -- <approved include paths>` | scope manifest and approval |
-| commit | `git -C <repo> commit -m <approved summary>` | commit row naming exact include set |
+| commit | `python 00_Admin/scripts/apply_closeout_packet.py --packet <packet> --approval-file <approval>` | commit row naming exact include set |
 | push | `git -C <repo> push <approved remote> <approved branch>` | push row naming packet-bound commit |
 | create/update PR | GitHub provider action | PR/merge row |
 | merge PR | provider action with approved PR, head, base, and method | merge row |
@@ -498,20 +525,12 @@ include set, mutation plan, projected tree, and archive receipt using the
 approval schema. Apply only through `apply_closeout_packet.py`; it must recheck the
 receipt, cost, policy, index, staged blobs, hooks, and post-commit tree.
 
-If packet preparation/application fails, preserve the packet and use the manual
-fallback only with the same exact include set and approval. Before manual staging,
-rerun `closeout_scope.py` for the frozen projection and run
-`closeout_security_prepass.py` to create the HEAD-bound receipt. Stage only the
-exact approved include set; then run
-`validate_closeout_security_receipt.py --gate --staged` against the staged blobs
-and let the installed `validate_closeout_security_head.py` and commit-message
-hook validate the same staged state before commit. If any step cannot produce a bound result, report
-`security_admission: unavailable` and stop. A missing target policy or hook is
-never repaired by this fallback; a first landing of either is a separate
-governed change with a new admission. Never broaden scope, use broad staging, or
-bypass hooks.
+If packet preparation or application fails, preserve the packet and stop for
+recovery through the workflow. Direct commits and manual publication fallbacks
+are prohibited. A missing target policy or hook requires a separately governed
+first landing. Never broaden scope, use broad staging, or bypass hooks.
 
-The fallback is a new approval binding whenever the rerun changes the receipt,
+Recovery requires new approval whenever the rerun changes the receipt,
 projected-tree, packet, scope, or security hashes. Stop before staging, present
 the changed values, and obtain a new approval turn; only unchanged exact bindings
 may reuse the prior approval.
@@ -575,8 +594,6 @@ push fails, preserve the local commit and report its exact hash, remote and
 branch; emit `push_escalation: pr_required` for a protected-branch or remote
 rejection, `push_escalation: auth_failure` for authentication, and never create
 a PR, merge, retry with a wider command, or change the remote automatically.
-The manual fallback must verify the resulting commit SHA, parent, tree, and
-message before any push.
 
 For `completion_handoff`, verify the first commit's HEAD binding, run
 `complete_future_work.py` once for the exact ID and artifact set, verify its

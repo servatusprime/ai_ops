@@ -44,5 +44,34 @@ class TargetPathsTests(unittest.TestCase):
             MODULE.default_workspace_root(shallow)
 
 
+    def test_name_only_parser_preserves_non_ascii_tabs_and_newlines(self) -> None:
+        path = "00_Admin/policies/ñ\tname\n.md"
+        self.assertEqual([path], MODULE.parse_name_only_z(path.encode("utf-8") + b"\0"))
+
+    def test_name_status_parser_preserves_exact_path_and_status(self) -> None:
+        payload = b"M\0" + "dir/ñ\tfile.md".encode("utf-8") + b"\0D\0old\nname.md\0"
+        self.assertEqual(
+            {"dir/ñ\tfile.md": "M", "old\nname.md": "D"},
+            MODULE.parse_name_status_z(payload),
+        )
+
+    def test_casefold_collision_is_rejected(self) -> None:
+        payload = b"00_Admin/policies/Rule.md\0" + b"00_admin/policies/rule.md\0"
+        with self.assertRaisesRegex(ValueError, "case-colliding"):
+            MODULE.parse_name_only_z(payload)
+
+    def test_literal_backslash_is_rejected_before_path_identity_can_collapse(self) -> None:
+        with self.assertRaisesRegex(ValueError, "literal backslash"):
+            MODULE.parse_name_only_z(b"00_Admin\\policies\\rule.md\0")
+
+        with self.assertRaisesRegex(ValueError, "literal backslash"):
+            MODULE.parse_name_status_z(b"M\00000_Admin\\policies\\rule.md\0")
+
+    def test_protected_prefix_matching_is_case_insensitive_and_unicode_safe(self) -> None:
+        self.assertTrue(MODULE.path_is_protected("00_admin/POLICIES/ñ.md", set(), ("00_Admin/policies/",)))
+        self.assertTrue(MODULE.path_is_protected(".GITHOOKS/pre-commit", set(), (".githooks/",)))
+        self.assertFalse(MODULE.path_is_protected("src/unrelated.py", set(), ("00_Admin/policies/",)))
+
+
 if __name__ == "__main__":
     unittest.main()

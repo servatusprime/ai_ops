@@ -23,6 +23,7 @@ from typing import Any
 
 import build_closeout_packet as packet_builder
 import generate_future_work_scorecard as scorecard
+import validate_repo_rules as repo_rules
 import yaml
 
 RECEIPT_VERSION = "0.4.0"
@@ -216,16 +217,77 @@ def _head_registry_entry(repo: Path, registry_path: Path, registry_id: str) -> d
     return _entry_for(head_registry, registry_id)
 
 
-def _review_verdicts(text: str) -> list[str]:
+def _visible_markdown_lines(text: str) -> list[tuple[int, str]]:
+    """Return visible Markdown lines, excluding fences, comments, and indented code."""
+
+    visible: list[tuple[int, str]] = []
+    fence_char: str | None = None
+    fence_length = 0
+    fence_opened_at: int | None = None
+    in_comment = False
+
+    for line_number, original_line in enumerate(text.splitlines(), start=1):
+        line = original_line
+        if fence_char is not None:
+            closer = rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_length},}}[ \t]*$"
+            if re.fullmatch(closer, line):
+                fence_char = None
+                fence_length = 0
+                fence_opened_at = None
+            continue
+
+        while True:
+            if in_comment:
+                end = line.find("-->")
+                if end < 0:
+                    line = ""
+                    break
+                consumed = end + 3
+                line = " " * consumed + line[consumed:]
+                in_comment = False
+            comment_scan = repo_rules._mask_inline_code_spans(line)
+            start = comment_scan.find("<!--")
+            if start < 0:
+                break
+            end = line.find("-->", start + 4)
+            if end < 0:
+                line = line[:start] + " " * (len(line) - start)
+                in_comment = True
+                break
+            consumed = end + 3
+            line = line[:start] + " " * (consumed - start) + line[consumed:]
+
+        if not line.strip():
+            continue
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker and (marker.group(1)[0] != "`" or "`" not in marker.group(2)):
+            fence_char = marker.group(1)[0]
+            fence_length = len(marker.group(1))
+            fence_opened_at = line_number
+            continue
+        if line.startswith("\t") or line.startswith("    "):
+            continue
+        visible.append((line_number, line))
+
+    if fence_char is not None:
+        raise CompletionError(f"unclosed code fence starting on line {fence_opened_at}")
+    return visible
+
+
+
+def _visible_completion_lines(text: str) -> list[tuple[int, str]]:
+    visible_lines = _visible_markdown_lines(text)
+    if repo_rules._contains_unsupported_raw_markup([line for _, line in visible_lines]):
+        raise CompletionError("completion review contains unsupported raw HTML markup")
+    return visible_lines
+
+
+def _legacy_review_verdicts(text: str) -> list[str]:
+    """Reproduce the pre-canonical-verdict parser only for byte-verified historical artifacts."""
+
     verdicts: list[str] = []
-    in_fence = False
-    for line_number, line in enumerate(text.splitlines(), start=1):
+    for _line_number, line in _visible_completion_lines(text):
         stripped = line.strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
         stripped = stripped.lstrip("*").strip()
         match = re.match(r"^verdict\s*:\s*(.+)$", stripped, flags=re.IGNORECASE)
         if not match:
@@ -234,12 +296,62 @@ def _review_verdicts(text: str) -> list[str]:
         value = re.sub(r"[*_`]+", " ", value)
         value = re.sub(r"\s*\([^)]*\)\s*$", "", value)
         value = re.sub(r"\s+", " ", value).strip().lower()
-        if value == "pass":
-            verdicts.append(value)
-        elif value == "acceptable with notes":
+        if value in {"pass", "acceptable with notes"}:
             verdicts.append(value)
         else:
-            raise CompletionError(f"unsupported completion verdict on line {line_number}: {line.strip()}")
+            raise CompletionError("unsupported legacy completion verdict")
+    return verdicts
+
+
+def _review_verdicts(text: str, *, allow_legacy: bool = False) -> list[str]:
+    """Read one canonical visible verdict; legacy syntax requires a verified receipt hash."""
+
+    if allow_legacy:
+        return _legacy_review_verdicts(text)
+
+    visible_lines = _visible_completion_lines(text)
+    verdicts: list[str] = []
+    for line_number, line in visible_lines:
+        stripped = line.strip()
+        content = stripped
+        prefixed = False
+        prefix = re.match(r"^(?:#{1,6}\s+|>+\s+|[-+*•]\s+|\d+[.)]\s+)(.*)$", content)
+        if prefix:
+            content = prefix.group(1).strip()
+            prefixed = True
+
+        canonical_content = content
+        if content.startswith("**Verdict:**"):
+            canonical_content = "Verdict:" + content[len("**Verdict:**"):]
+        elif content.startswith("__Verdict:__"):
+            canonical_content = "Verdict:" + content[len("__Verdict:__"):]
+        elif content.startswith("**") and content.endswith("**"):
+            canonical_content = content[2:-2].strip()
+        elif content.startswith("__") and content.endswith("__"):
+            canonical_content = content[2:-2].strip()
+
+        verdict_like = re.sub(r"^(?:[*_`]+)", "", content)
+        if not re.match(r"^verdict\s*:", verdict_like, flags=re.IGNORECASE):
+            continue
+        if prefixed:
+            raise CompletionError(
+                f"verdict-like heading or list item is not canonical on line {line_number}: {line.strip()}"
+            )
+
+        match = re.fullmatch(
+            r"verdict\s*:\s*(pass|acceptable with notes)",
+            canonical_content,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            raise CompletionError(
+                f"unsupported or noncanonical completion verdict on line {line_number}: {line.strip()}"
+            )
+        value = re.sub(r"\s+", " ", match.group(1)).strip().lower()
+        verdicts.append(value)
+
+    if len(verdicts) > 1:
+        raise CompletionError("completion review must contain exactly one canonical verdict")
     return verdicts
 
 
@@ -278,6 +390,7 @@ def _retained_nonblocking_reviews(
     review_provenance: str | None,
     actor: str,
     *,
+    legacy_verdict_refs: set[str] | None = None,
     artifact_hashes: dict[str, str] | None = None,
 ) -> list[str]:
     matches: list[str] = []
@@ -313,7 +426,7 @@ def _retained_nonblocking_reviews(
                     snapshot_sha256 = str(frontmatter.get("snapshot_sha256", ""))
                     snapshot_path = _receipt_evidence_path(repo, snapshot_ref, snapshot_sha256)
                     reviewer = str(frontmatter.get("reviewer", "")).strip()
-                    verdicts = _review_verdicts(text)
+                    verdicts = _review_verdicts(text, allow_legacy=relative in (legacy_verdict_refs or set()))
                     if (
                         not re.fullmatch(r"[0-9a-f]{64}", snapshot_sha256)
                         or not snapshot_path.is_file()
@@ -340,7 +453,7 @@ def _retained_nonblocking_reviews(
             continue
         if review_workbook != expected_workbook:
             continue
-        verdicts = _review_verdicts(text)
+        verdicts = _review_verdicts(text, allow_legacy=relative in (legacy_verdict_refs or set()))
         if not verdicts:
             continue
         normalized = [value.lower() for value in verdicts]
@@ -361,6 +474,35 @@ def _artifact_manifest(repo: Path, paths: list[str]) -> list[dict[str, Any]]:
             raise CompletionError(f"completion artifact is missing: {relative}")
         manifest.append({"path": _safe_relative(relative), "sha256": _sha256_file(path)})
     return manifest
+
+
+def _hash_bound_review_refs(repo: Path, manifest: list[dict[str, Any]], review_refs: list[str]) -> set[str]:
+    """Return legacy-parse refs only when their current bytes match the receipt manifest."""
+
+    by_path: dict[str, str] = {}
+    for item in manifest:
+        if not isinstance(item, dict):
+            raise CompletionError("completion artifact manifest contains an invalid entry")
+        path_value = item.get("path")
+        digest = item.get("sha256")
+        if not isinstance(path_value, str) or not isinstance(digest, str):
+            raise CompletionError("completion artifact manifest entry lacks path or sha256")
+        path = _safe_relative(path_value)
+        if path in by_path:
+            raise CompletionError(f"completion artifact manifest repeats path: {path}")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise CompletionError(f"completion artifact manifest has an invalid digest: {path}")
+        by_path[path] = digest
+
+    legacy_refs: set[str] = set()
+    for value in review_refs:
+        relative = _safe_relative(str(value))
+        expected = by_path.get(relative)
+        if expected is None:
+            continue
+        _receipt_evidence_path(repo, relative, expected)
+        legacy_refs.add(relative)
+    return legacy_refs
 
 
 def _normalized_scorecard(text: str) -> str:
@@ -512,41 +654,103 @@ def _existing_journals(packet_root: Path, repo: Path) -> list[Path]:
     return sorted(journals)
 
 
-def recover_journal(repo: Path, journal_path: Path) -> None:
+def recover_journal(
+    repo: Path,
+    journal_path: Path,
+    *,
+    registry_path: Path,
+    run_log_path: Path,
+    scorecard_path: Path,
+    packet_root: Path,
+) -> None:
+    """Restore only the explicitly selected transaction targets after full validation."""
     repo = repo.resolve()
     journal = _contained_path(repo, journal_path, "transaction journal")
     data = _load_mapping(journal)
-    targets = data.get("targets")
-    if not isinstance(targets, list):
-        raise CompletionError("transaction journal targets must be a list")
-    receipt_path = journal.parent / "future_work_completion.yaml"
-    if receipt_path.exists():
+    run_id = data.get("run_id")
+    try:
+        parsed_id = uuid.UUID(str(run_id))
+    except ValueError as exc:
+        raise CompletionError("invalid journal run_id") from exc
+    if not isinstance(run_id, str) or str(parsed_id) != run_id.lower() or parsed_id.version != 4:
+        raise CompletionError("journal run_id must be a canonical UUIDv4")
+    root = _contained_path(repo, packet_root, "packet root")
+    expected_dir = root / repo.name / run_id
+    if journal != expected_dir / "transaction_journal.yaml":
+        raise CompletionError("journal is outside the selected transaction directory")
+    if data.get("version") != "0.2.0" or data.get("phase") != "prepared":
+        raise CompletionError("unsupported transaction journal")
+    if (journal.parent / "future_work_completion.yaml").exists():
         raise CompletionError(
             "transaction journal has a completion receipt; preserve both for manual evidence reconciliation"
         )
+    expected = {
+        name: _contained_path(repo, path, name)
+        for name, path in (
+            ("registry", registry_path),
+            ("run_log", run_log_path),
+            ("scorecard", scorecard_path),
+        )
+    }
+    if len(set(expected.values())) != len(expected):
+        raise CompletionError("transaction targets must be distinct")
+    if any(path.is_relative_to(journal.parent) for path in expected.values()):
+        raise CompletionError("transaction targets cannot be inside the journal directory")
+    targets = data.get("targets")
+    if not isinstance(targets, list) or len(targets) != len(expected):
+        raise CompletionError("transaction journal must contain all three targets")
+    restores: list[tuple[Path, bool, bytes]] = []
+    seen: set[str] = set()
     for target in targets:
         if not isinstance(target, dict):
             raise CompletionError("transaction journal target must be a mapping")
-        destination = _contained_path(repo, Path(str(target["path"])), "journal target")
-        existed = bool(target.get("existed"))
-        backup = _contained_path(repo, Path(str(target["backup"])), "journal backup")
+        name = target.get("name")
+        if not isinstance(name, str) or name not in expected or name in seen:
+            raise CompletionError("unknown or duplicate journal target")
+        seen.add(name)
+        if not isinstance(target.get("path"), str) or not isinstance(target.get("backup"), str):
+            raise CompletionError("journal target paths must be strings")
+        destination = _contained_path(repo, Path(target["path"]), "journal target")
+        backup = _contained_path(repo, Path(target["backup"]), "journal backup")
+        if destination != expected[name] or backup != journal.parent / f"{name}.before":
+            raise CompletionError("journal target or backup does not match the selected transaction")
+        existed = target.get("existed")
+        if not isinstance(existed, bool):
+            raise CompletionError("journal target existed flag must be boolean")
+        original = b""
         if existed:
-            if not backup.is_file() or _sha256_file(backup) != target.get("sha256"):
-                raise CompletionError(f"journal backup is missing or hash-mismatched: {backup}")
-            _atomic_write(destination, backup.read_bytes())
-        elif destination.exists():
-            destination.unlink()
-    receipt_dir = journal.parent
-    _cleanup_transaction(receipt_dir)
-    if receipt_dir.exists():
-        receipt_dir.rmdir()
-
+            if not backup.is_file():
+                raise CompletionError(f"journal backup is missing: {backup}")
+            original = backup.read_bytes()
+            if _sha256(original) != target.get("sha256"):
+                raise CompletionError(f"journal backup is hash-mismatched: {backup}")
+        elif target.get("sha256") is not None:
+            raise CompletionError("absent journal target must not have a backup digest")
+        after = target.get("after_sha256")
+        if "after_sha256" not in target or (
+            after is not None and (not isinstance(after, str) or not re.fullmatch(r"[0-9a-f]{64}", after))
+        ):
+            raise CompletionError("journal target lacks a valid expected result digest")
+        if destination.exists() and not destination.is_file():
+            raise CompletionError(f"journal target is not a regular file: {destination}")
+        current = _sha256(destination.read_bytes()) if destination.exists() else None
+        before = target.get("sha256") if existed else None
+        if current not in {before, after}:
+            raise CompletionError(f"journal target changed after the transaction: {destination}")
+        restores.append((destination, existed, original))
+    for destination, existed, original in restores:
+        _restore_target(destination, existed, original)
+    _cleanup_transaction(journal.parent)
+    journal.parent.rmdir()
 
 def _prepare_transaction(
     receipt_dir: Path,
     targets: list[tuple[str, Path, bool, bytes]],
     run_id: str,
+    after: dict[str, str | None],
 ) -> Path:
+    if set(after) != {name for name, _path, _existed, _data in targets}:
+        raise CompletionError("expected result digests must cover every transaction target")
     receipt_dir.mkdir(parents=True, exist_ok=False)
     backups: list[dict[str, Any]] = []
     for name, path, existed, data in targets:
@@ -559,6 +763,7 @@ def _prepare_transaction(
                 "path": str(path),
                 "existed": existed,
                 "sha256": _sha256(data) if existed else None,
+                "after_sha256": after[name],
                 "backup": str(backup),
             }
         )
@@ -566,7 +771,7 @@ def _prepare_transaction(
     _atomic_write(
         journal,
         yaml.safe_dump(
-            {"version": "0.1.0", "run_id": run_id, "phase": "prepared", "targets": backups},
+            {"version": "0.2.0", "run_id": run_id, "phase": "prepared", "targets": backups},
             sort_keys=False,
             allow_unicode=False,
         ).encode("utf-8"),
@@ -745,8 +950,18 @@ def complete(
         ("run_log", run_log_path, original_log_exists, original_log),
         ("scorecard", scorecard_path, original_scorecard_exists, original_scorecard),
     ]
+    transaction_owned = False
     try:
-        _prepare_transaction(receipt_dir, targets, run_id)
+        after = {
+            "registry": _sha256(next_registry_text.encode("utf-8")),
+            "run_log": _sha256(next_log.encode("utf-8")),
+            "scorecard": (
+                _sha256(next_scorecard.encode("utf-8"))
+                if status == "success" or original_scorecard_exists else None
+            ),
+        }
+        _prepare_transaction(receipt_dir, targets, run_id, after)
+        transaction_owned = True
         if status == "success":
             _write(registry_path, next_registry_text)
             _write(scorecard_path, next_scorecard)
@@ -778,6 +993,8 @@ def complete(
         _validate_receipt_contract(receipt)
         _write_exclusive(receipt_path, yaml.safe_dump(receipt, sort_keys=False, allow_unicode=False))
     except Exception:
+        if not transaction_owned:
+            raise
         try:
             _restore_target(registry_path, True, original_registry)
             _restore_target(run_log_path, original_log_exists, original_log)
@@ -840,32 +1057,7 @@ def verify_receipt(
         if marker_payload.get(key) != receipt.get(key):
             raise CompletionError(f"run-log marker does not bind receipt field: {key}")
     review_refs = receipt.get("review_refs", [])
-    artifact_hashes = {}
-    if receipt["status"] == "success":
-        manifest = receipt.get("artifact_manifest")
-        if not isinstance(manifest, list) or _sha256(_canonical(manifest)) != receipt.get("completion_artifact_sha256"):
-            raise CompletionError("successful receipt artifact manifest is incomplete or unbound")
-        artifact_hashes = {item["path"]: item["sha256"] for item in manifest}
-        if len(artifact_hashes) != len(manifest):
-            raise CompletionError("duplicate receipt artifact paths")
-        for relative, digest in artifact_hashes.items():
-            if not _repo_path(repo, relative).is_file() or relative in review_refs:
-                _receipt_evidence_path(repo, relative, digest)
-    if (
-        receipt["status"] == "success"
-        and _retained_nonblocking_reviews(
-            repo,
-            review_refs,
-            receipt["completion_workbook"],
-            receipt.get("review_provenance"),
-            str(receipt.get("actor", "")),
-            artifact_hashes=artifact_hashes,
-        )
-        != sorted(set(review_refs))
-    ):
-        raise CompletionError("successful receipt review evidence is missing or no longer non-blocking")
-    registry = _read_registry(registry_path)
-    ids = {entry.get("id") for entry in registry.get("entries", []) if isinstance(entry, dict)}
+    legacy_verdict_refs: set[str] = set()
     if receipt["status"] == "success":
         manifest = receipt.get("artifact_manifest")
         expected_artifact_hash = _sha256(_canonical(manifest)) if isinstance(manifest, list) else None
@@ -875,6 +1067,25 @@ def verify_receipt(
         manifest_paths = {item.get("path") for item in manifest if isinstance(item, dict)}
         if workbook not in manifest_paths:
             raise CompletionError("successful receipt artifact manifest omits the completion workbook")
+        artifact_hashes = {item["path"]: item["sha256"] for item in manifest}
+        # Archived artifacts must still match their original receipt binding.
+        for relative, digest in artifact_hashes.items():
+            if not _repo_path(repo, relative).is_file():
+                _receipt_evidence_path(repo, relative, digest)
+        legacy_verdict_refs = _hash_bound_review_refs(repo, manifest, review_refs)
+        if _retained_nonblocking_reviews(
+            repo,
+            review_refs,
+            workbook,
+            receipt.get("review_provenance"),
+            str(receipt.get("actor", "")),
+            legacy_verdict_refs=legacy_verdict_refs,
+            artifact_hashes=artifact_hashes,
+        ) != sorted(set(review_refs)):
+            raise CompletionError("successful receipt review evidence is missing or no longer non-blocking")
+    registry = _read_registry(registry_path)
+    ids = {entry.get("id") for entry in registry.get("entries", []) if isinstance(entry, dict)}
+    if receipt["status"] == "success":
         if receipt["registry_id"] in ids:
             raise CompletionError("successful receipt does not match registry deletion")
     print(f"verified {receipt_path}")
@@ -914,7 +1125,13 @@ def main() -> int:
                 journals = [_contained_path(repo, Path(args.journal), "transaction journal")]
             if len(journals) != 1:
                 raise CompletionError("--recover requires exactly one transaction journal or --journal")
-            recover_journal(repo, journals[0])
+            recover_journal(
+                repo, journals[0],
+                registry_path=Path(args.registry),
+                run_log_path=Path(args.run_log),
+                scorecard_path=Path(args.scorecard),
+                packet_root=packet_root,
+            )
             print(f"recovered {journals[0]}")
             return 0
         if args.verify:

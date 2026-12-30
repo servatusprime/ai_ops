@@ -1,14 +1,52 @@
-schema_version: 0.1.0
+schema_version: 0.2.0
 status: active
 owner: ai_ops
-updated: 2026-09-06
+updated: 2026-11-24
 surfaces:
+  codex_desktop:
+    skills:
+      primary:
+        repo:
+          - .agents/skills/
+        user:
+          - $HOME/.agents/skills/
+      optional_compat:
+        repo:
+          - .codex/skills/
+        user:
+          - $HOME/.codex/skills/
+    discovery:
+      slash_menu: / lists commands and enabled skills
+      skill_picker: $
+      repo_scan: .agents/skills from current working directory through repository root
+      catalog_budget: skills.max_context_tokens
+  codex_ide:
+    skills:
+      primary:
+        repo:
+          - .agents/skills/
+        user:
+          - $HOME/.agents/skills/
+      optional_compat:
+        repo:
+          - .codex/skills/
+        user:
+          - $HOME/.codex/skills/
+    invocation:
+      - /skills
+      - $skill-name
   codex_cli:
     skills:
       primary:
-        - .agents/skills/
+        repo:
+          - .agents/skills/
+        user:
+          - $HOME/.agents/skills/
       optional_compat:
-        - .codex/skills/
+        repo:
+          - .codex/skills/
+        user:
+          - $HOME/.codex/skills/
   claude_code:
     skills:
       primary:

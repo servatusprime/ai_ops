@@ -490,7 +490,8 @@ You have three valid setup paths:
 
 - **A. Ask the agent (recommended):** "Run `/ai_ops_setup`."
   - The setup flow should confirm:
-    - active surface (`codex_cli`, `claude_code`, `github_copilot`, `cursor`, `gemini_cli`, `other`)
+    - active surface (`codex_desktop`, `codex_cli`, `codex_ide`, `claude_code`,
+      `github_copilot`, `cursor`, `gemini_cli`, `other`)
     - installation target (`skills`, `commands`, `both`, `none`)
     - for `github_copilot`, use repo instructions plus `skills` or `none`;
       `commands` is not a valid ai_ops install target on that surface

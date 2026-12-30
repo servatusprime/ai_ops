@@ -1,10 +1,10 @@
 ---
 title: future_work_registry
-version: 0.6.32
+version: 0.6.36
 status: active
 owner: ai_ops
 created: 2026-01-07
-updated: 2026-12-12
+updated: 2026-12-30
 relocation_note_2026_09_04: >-
   fw_20260904_01 (resolvable dependency manifest for governed execution repos)
   relocated to the named governed repo's own
@@ -124,13 +124,11 @@ prune_note_2026_11_04: >-
   fw_20261104_02 (trigger no longer depends on a decision; it is an
   invariant).
 intake_note_2026_11_06: >-
-  Added two self-contained follow-ons from the expanded-scope remediation
-  report: fw_20261106_02 for receipt-bound removal preflight. The aggregate review
-  ceiling follow-on was adjudicated during the 2026-11-09 continuation and
-  removed after the ceiling was replaced by per-packet and loop controls.
-  R-08 remains contained by fw_20260315_01. Accepted boundaries R-04, R-06,
-  R-10 and R-11 do not become future-work rows. None of these entries
-  authorizes execution or publication.
+  Added the receipt-bound removal preflight follow-on fw_20261106_02 from the expanded-scope
+  remediation report. The aggregate review ceiling follow-on was adjudicated during the 2026-11-09
+  continuation and removed after the ceiling was replaced by per-packet and loop controls. R-08
+  remains contained by fw_20260315_01. Accepted boundaries R-04, R-06, R-10 and R-11 do not become
+  future-work rows. None of these entries authorizes execution or publication.
 prune_note_2026_11_09: >-
   Pruned a stale aggregate review-cost candidate after the requestor authorized
   remediation: closeout security now uses per-packet sizing and workbook loop
@@ -142,18 +140,14 @@ maintenance_note_2026_11_06: >-
   explicitly requires durable state binding, stale-context rejection and a safe
   fresh-bootstrap fallback. No resume implementation was performed.
 pointer_sweep_note_2026_11_06: >-
-  Phase 1/2 registry sweep searched ai_ops 90_Sandbox, 99_Trash, 00_Admin and
-  the outer governed repository. Repaired exact surviving pointers for
-  fw_20260315_01, fw_20260721_02 and fw_20260902_02.
-  Exact external evidence was found for fw_20260817_01 through fw_20260817_04
-  and fw_20260820_01; their canonical fields use the required generic
-  <governed_repo> placeholder while the exact observed paths are recorded in
-  the sweep receipt. fw_20260216_01 now
-  points to a surviving health/remediation workbook that explicitly carries
-  the request as out of scope; fw_20260726_01 already points at its archived
-  health-pilot workbook, which explicitly records that the pilot did not
-  complete the registry item. This pointer-sweep note remains historical and
-  does not authorize or describe completion-command deletion.
+  The 2026-11-06 Phase 1/2 registry sweep searched ai_ops 90_Sandbox, 99_Trash, 00_Admin and the
+  outer governed repository. It repaired exact surviving pointers for fw_20260315_01,
+  fw_20260721_02, and fw_20260902_02. Exact external evidence was found for fw_20260817_01 through
+  fw_20260817_04 and fw_20260820_01; canonical fields use the required generic <governed_repo>
+  placeholder while exact observed paths are recorded in the sweep receipt. At that time
+  fw_20260216_01 and fw_20260726_01 pointed to surviving workbooks that carried their requests as
+  out of scope or recorded that the health pilot did not complete the registry item. This note
+  records pointer provenance only; it does not authorize completion-command deletion.
 scorecard_sync:
   required: true
   scorecard_file: 00_Admin/backlog/future_work_scorecard.md
@@ -218,6 +212,14 @@ scorecard_schema:
     - high
     - medium
     - low
+prune_note_2026_12_27: >-
+  Requestor-directed audit pruned fw_20261219_01. The scoped routine-write
+  review policy, recorder, validator, runbook and tests were merged in PR 57
+  (2ebd5340acaa5592cb679c0e9ad1c88a8b58637f). The approved workbook's focused
+  tests and independent review passed. The historical replay identified 29 of
+  46 candidates as syntactically eligible, an upper bound. Actual reviewer time
+  and realized prompt reduction were not measured. The broader cost study
+  remains tracked separately under fw_20261018_01.
 entries:
   - id: fw_20260315_01
     title: Session-state infrastructure for context routing fast-path evaluation
@@ -361,6 +363,7 @@ entries:
   # passed the strict remediation recheck. G-ACCEPT remains operator-gated, and
   # the broader active-state/R-6 redesign remains this entry's own scope.
 
+
   - id: fw_20261018_01
     title: Parked closeout security gate rework and post-landing cost measurement
     domain: validation
@@ -459,6 +462,7 @@ entries:
       A discovered match never grants permission to edit another repository; the sweep stays
       read-only.
 
+
   - id: fw_20261106_02
     title: Verify cited closeout receipt before active-artifact removal
     domain: validation
@@ -504,3 +508,189 @@ entries:
       Do not broaden this into a general publication validator. Preserve the
       closeout receipt as the authority and leave the current status guard in
       place until a separately approved preflight is implemented and tested.
+
+
+  - id: fw_20261212_01
+    title: Provision machine-local identity patterns for governed-repo identity hooks
+    domain: setup
+    target_repo: ai_ops
+    source_workbook: >-
+      <governed_repo>/90_Sandbox/ai_workbooks/wb_operator_identity_scrub_draft_2026-11-02.md
+    completion_workbook: null
+    proposed_workbook: null
+    scope: >-
+      A governed repository's commit hook can require a machine-local, never
+      tracked identity patterns file at
+      ai_ops/.ai_ops/local/identity_patterns.txt and stops every commit when it
+      is missing. Make creating that file part of ai_ops setup: the
+      /ai_ops_setup workflow, setup_contract.yaml and the git identity rule in
+      policy. Setup asks the operator for the values, writes them only to the
+      ignored local file, never prints them and never places them in a tracked
+      file, example or test.
+    priority: medium
+    status: planned
+    effort: s
+    readiness: ready
+    risk_if_deferred: high
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-12'
+    benefit: high
+    activation_trigger: >-
+      The next ai_ops setup-contract change, the first new clone or machine that
+      must commit in a governed repository with the identity hook, or an explicit
+      requestor request.
+    compacted_context: >-
+      Raised by the operator identity scrub and approved for registration at its
+      closeout on 2026-12-12. The hook and validator already exist in the
+      governed repository; only provisioning is missing.
+    notes: >-
+      Changes to workflows, policy and setup contract need Level 4 approval. Registration authorizes
+      no implementation. Benefit context: A new environment gets the identity check working without
+      rediscovering the file, its path or its format. Deferred risk context: A fresh clone or a
+      second machine cannot commit in the governed repository until the operator creates the file by
+      hand. The hook fails closed, so nothing leaks.
+  - id: fw_20261212_02
+    title: Let the completion command retire rows in unindented registries
+    domain: governance
+    target_repo: ai_ops
+    source_workbook: >-
+      <governed_repo>/90_Sandbox/ai_workbooks/wb_operator_identity_scrub_draft_2026-11-02.md
+    completion_workbook: null
+    proposed_workbook: null
+    scope: >-
+      00_Admin/scripts/complete_future_work.py finds only rows written as two-space-indented
+      list items. A governed repository whose registry writes rows with no indentation gets
+      'registry entry not found in source text' for every row, so no receipt can be written
+      there. Remove exactly the target row under either layout without reserializing the file,
+      and test both layouts, a last row and the not-found case.
+    priority: medium
+    status: planned
+    effort: s
+    readiness: ready
+    risk_if_deferred: medium
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-12'
+    benefit: medium
+    activation_trigger: >-
+      The next completion of finished work in a governed repository with an unindented
+      registry, the next change to the completion command, or an explicit requestor request.
+    compacted_context: >-
+      Found at the operator identity scrub closeout on 2026-12-12. The command failed before
+      writing anything. The requestor then had completed rows pruned by hand.
+    notes: >-
+      Registration authorizes no implementation. Benefit context: The receipt route works in every
+      governed repository. Deferred risk context: Finished rows in such a registry cannot go through
+      the receipt route, so they are either kept as completed, against the registry policy, or
+      removed by hand with no receipt.
+  - id: fw_20261219_02
+    title: Assess safe reuse of unchanged closeout review evidence across commits
+    domain: validation
+    target_repo: ai_ops
+    source_workbook: null
+    completion_workbook: null
+    proposed_workbook: null
+    scope: Assess whether unchanged, previously reviewed Git blobs can reuse full-content evidence across
+      HEAD changes. Current baseline reuse requires the same HEAD, causing repeated full-file review of
+      large files. Bind any reuse to exact path, blob digest, mode, tier, policy and validator versions.
+      Retain current-scope approval and fresh review for changed or protected content.
+    priority: medium
+    status: planned
+    effort: m
+    readiness: ready
+    risk_if_deferred: low
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-19'
+    benefit: medium
+    activation_trigger: Explicit approval for a scoped Level 4 security review or measured repeated full-file
+      review across successive commits.
+    acceptance: Compare current review cost with proposed reuse on successive commits. Reject changed blobs,
+      policy, mode, tier, path or stale evidence in tests. Preserve independent review and current scope-bound
+      owner approvals. Document the security tradeoff and obtain approval before changing admission.
+    notes: >-
+      Registration authorizes no implementation. This assessment does not restart the parked broad
+      gate rework. Benefit context: Lower repeated review cost where identical content has
+      trustworthy evidence. Deferred risk context: Large unchanged portions of files may require
+      repeated review after each landing, delaying later work.
+
+  - id: fw_20261219_03
+    title: Preflight the release gate lint interpreter and hook runtime
+    domain: validation
+    target_repo: ai_ops
+    source_workbook: null
+    completion_workbook: null
+    proposed_workbook: null
+    scope: Make release-quality and publication preflight identify the trusted interpreter and required
+      lint tools before running the full gate. Report the supported runtime selection and use the
+      existing Windows-safe Git configuration transport for hook checks.
+    priority: medium
+    status: planned
+    effort: s
+    readiness: ready
+    risk_if_deferred: medium
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-19'
+    benefit: medium
+    activation_trigger: The next scoped release-gate or hook-preflight runtime failure.
+    acceptance: Test a GIS interpreter without Ruff and a trusted lint interpreter with Ruff.
+      Verify both installed hook stages with empty indexed Git config values and preserve
+      unrelated edits. Keep required hooks and security admission enforced.
+    notes: >-
+      The current preflight passed with the base interpreter and the existing Windows-safe packet
+      helper. Registration authorizes no policy or workflow changes. Benefit context: Earlier
+      actionable runtime diagnostics and fewer failed publication attempts. Deferred risk context: A
+      GIS interpreter without Ruff fails late in release lint, and manual hook preflights can lose
+      empty indexed Git configuration values.
+  - id: fw_20261220_01
+    title: Count both sides of renames in closeout index validation
+    domain: validation
+    target_repo: ai_ops
+    source_workbook: null
+    completion_workbook: null
+    proposed_workbook: null
+    scope: Update closeout packet index snapshots to compare exact changed paths with rename detection disabled. Git can collapse a deletion and addition into one rename, causing the applier to reject an otherwise matching approved scope. Keep the full path set and binary fingerprint consistent.
+    priority: medium
+    status: planned
+    effort: s
+    readiness: ready
+    risk_if_deferred: medium
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-20'
+    benefit: medium
+    activation_trigger: Next scoped closeout tooling maintenance.
+    acceptance: Test a staged rename and mixed additions and deletions against the exact approved path set. Verify unrelated index entries, fingerprints, and required hooks remain enforced.
+    notes: >-
+      Registered after a packet applier rejected rename detection. A process-local
+      diff.renames=false setting provides a scoped recovery. No policy or workflow change is
+      approved by this entry. Benefit context: Avoid repeated publication approvals for unchanged
+      approved content. Deferred risk context: Rename-heavy approved packets can fail after staging
+      and require recovery and renewed approval.
+  - id: fw_20261220_02
+    title: Estimate closeout execution time before approval
+    domain: validation
+    target_repo: ai_ops
+    source_workbook: null
+    completion_workbook: null
+    proposed_workbook: null
+    scope: Measure packet projection and required hook runtimes before publication approval. Report when the configured execution limit is likely to be exceeded and identify safe performance improvements.
+    priority: medium
+    status: planned
+    effort: s
+    readiness: ready
+    risk_if_deferred: medium
+    next_review: '2027-01-15'
+    owner: ai_ops
+    created: '2026-12-20'
+    benefit: medium
+    activation_trigger: Next scoped closeout tooling maintenance.
+    acceptance: Exercise a large rename-heavy packet with slow and fast Git runtimes. Estimate repeated projection and hook costs before approval, preserve actual elapsed enforcement, and never skip required hooks.
+    notes: >-
+      Registered after an approved packet exceeded its execution limit before commit. A faster
+      installed Git executable is being evaluated without changing the limit. Benefit context: Fewer
+      late publication stops while preserving the configured limit and all hooks. Deferred risk
+      context: A packet can park after approval and successful hooks, requiring a new packet and
+      approval.
