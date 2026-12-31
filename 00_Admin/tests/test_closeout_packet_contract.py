@@ -78,6 +78,11 @@ class RoutingContractTests(unittest.TestCase):
 
 class CloseoutPacketContractTests(unittest.TestCase):
     def setUp(self) -> None:
+        clean_env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        clean_env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        git_env = mock.patch.dict(os.environ, clean_env, clear=True)
+        git_env.start()
+        self.addCleanup(git_env.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp_dir.name) / "repo"
         self.repo.mkdir()
@@ -105,6 +110,18 @@ class CloseoutPacketContractTests(unittest.TestCase):
         if check and completed.returncode:
             raise AssertionError(completed.stderr)
         return completed.stdout.strip()
+
+    def test_batched_blob_hashes_match_individual_git_filters(self) -> None:
+        (self.repo / ".gitattributes").write_text("*.txt text eol=lf\n", encoding="utf-8")
+        (self.repo / "with space.txt").write_bytes(b"one\r\ntwo\r\n")
+        (self.repo / "other.bin").write_bytes(b"\x00\r\n")
+        paths = ["with space.txt", "other.bin"]
+        actual = BUILDER._worktree_blob_hashes(self.repo, paths)
+        expected = {
+            path: BUILDER._git(self.repo, "hash-object", f"--path={path}", str(self.repo / path))
+            for path in paths
+        }
+        self.assertEqual(expected, actual)
 
     def _approval(self, packet_path: Path) -> Path:
         packet = yaml.safe_load(packet_path.read_text(encoding="utf-8"))

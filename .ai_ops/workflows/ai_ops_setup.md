@@ -2,7 +2,7 @@
 name: ai_ops_setup
 description: Run ai_ops setup scripts for skills, commands, and supported instruction surfaces
 kind: workflow
-version: 0.3.5
+version: 0.3.8
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -61,7 +61,7 @@ Before any setup actions, capture explicit confirmation:
 
 | Field | Values | Required |
 | --- | --- | --- |
-| `active_surface` | `codex_cli` \| `claude_code` \| `claude_app` \| `claude_app_plugin` \| `remote_control` \| `github_copilot` \| `cursor` \| `gemini_cli` \| `other` | Yes |
+| `active_surface` | `codex_desktop` \| `codex_cli` \| `codex_ide` \| `claude_code` \| `claude_app` \| `claude_app_plugin` \| `remote_control` \| `github_copilot` \| `cursor` \| `gemini_cli` \| `other` | Yes |
 | `installation_target` | `skills` \| `commands` \| `both` \| `none` | Yes |
 | `install_scope` | `workspace` \| `repo` \| `user` | Yes |
 | `governed_validation_policy` | `ai_ops` \| `repo_native` | Yes |
@@ -93,6 +93,10 @@ Before any setup actions, capture explicit confirmation:
     install purposes. `remote_control` is a surface extension -- one local
     Claude Code session reachable from multiple devices (terminal, browser,
     phone). Topology and lane contracts are unchanged from `claude_code`.
+13. If `active_surface` is `codex_desktop`, `codex_cli`, or `codex_ide`, the
+    installable ai_ops surface is skills. `commands` and `both` are not valid
+    Codex install targets. In Codex Desktop, enabled skills are also exposed
+    in the `/` menu; do not generate a second custom-command wrapper for them.
 
 **Install scope behavior:**
 
@@ -110,12 +114,53 @@ packaged into the `.plugin` zip output:
 | `workspace` (default) | `<workspace_root>/.claude/skills/` | `<workspace_root>/ai-ops-skills.plugin` | `--workspace` |
 | `repo` | `<repo_root>/.claude/skills/` | configurable via `--output` | `--repo` |
 
-Workspace scope is recommended for multi-repo workspaces where agents run from
-workspace root, not repo root.
+For Codex, local skill discovery follows the official repository scan: `.agents/skills/`
+folders from the current working directory up through the active repository root,
+plus the user skill directory `$HOME/.agents/skills/`. A workspace-level install
+is discoverable from a repo only when that install folder is on this scan path.
+When sibling projects are separate Git repositories and Codex is opened inside
+each repo, use repo scope for each repo or user scope; a parent workspace folder
+outside the active repo root is not a reliable shared install location.
+
+## Codex Desktop Skill Contract
+
+Treat each ai_ops workflow as one Codex skill. Codex Desktop exposes enabled
+skills in its `/` command menu and offers `$` as a direct skill picker:
+
+- A skill is a directory with a `SKILL.md` containing YAML frontmatter fields
+  `name` and `description`. `agents/openai.yaml` is optional UI and invocation
+  metadata; the generated ai_ops Codex skills use it for display names and
+  `allow_implicit_invocation` policy.
+- In Codex Desktop, type `/` to browse/filter commands and enabled skills, or
+  type `$` to open the skill picker. Select the `ai_ops_setup` skill there to
+  run this workflow. The official docs specify `/skills` and `$skill-name` for
+  Codex CLI and the IDE extension.
+- `allow_implicit_invocation: false` means Codex must not select that skill
+  automatically. Explicit invocation from the Desktop `/` or `$` picker
+  remains available.
+- The model's initial available-skills catalog has a context budget. The
+  default is 2% of model context; with a large skill set, Codex may omit some
+  entries and show a warning. This does not by itself mean a skill was not
+  installed. Check the skill's discovery path and the Desktop picker.
+- `skills.max_context_tokens` in Codex configuration can increase the catalog
+  budget, up to 10,000 tokens. Set it only when the operator wants more skill
+  metadata in model context; this can increase context use. Restart Codex if a
+  skill or configuration change does not appear.
+- If a skill is present in the official path and works through `$` but is
+  missing from `/`, treat that as a Desktop menu regression rather than an
+  installation failure. Record the app version and report it through the
+  app's `/feedback` command; repeating the install or restart does not repair
+  a menu-only regression.
+
+For Codex Desktop, select `skills` or `none` as the installation target. Use
+`.agents/skills/` for repo-local skills and `$HOME/.agents/skills/` for user
+scope. Do not use `.codex/skills/` as the primary Desktop target; it is retained
+only as an explicitly requested compatibility mirror.
 
 Current ai_ops support notes:
 
-- Codex skills support `workspace`, `repo`, and `user`.
+- Codex Desktop, CLI, and IDE skills support `workspace`, `repo`, and `user`,
+  subject to Codex's repository scan rules above.
 - Claude skills support `workspace` and `repo`.
 - Claude app (`claude.ai` / Claude desktop) is instructions-only: use
   `installation_target: none`; no install script lane applies.
@@ -174,7 +219,8 @@ Only install target paths and `work_repos` shift between configs.
 
 ## Inputs and Preconditions
 
-- Target tool(s): Claude, Codex, GitHub Copilot, Cursor, Gemini
+- Target tool(s): Codex Desktop, Codex CLI, Codex IDE, Claude, GitHub Copilot,
+  Cursor, Gemini
 - OS: Windows or Mac/Linux
 - Workspace topology: Config A (ai_ops = workspace root), Config B (nested), or Config C (standalone)
 - Desired installs: skills, commands, or both (must be explicitly confirmed)
@@ -242,7 +288,8 @@ contract.
 ## Steps
 
 1. **Confirm modality** (mandatory gate):
-   - Ask: "Which tool are you using?" -> captures `active_surface`
+   - Ask: "Which tool are you using?" -> captures `active_surface` (distinguish
+     Codex Desktop, CLI, and IDE extension)
    - Ask: "Install skills, commands, both, or none?" -> captures `installation_target`
    - Ask: "For governed repos, use ai_ops validators/linters or repo-native tooling?" -> captures `governed_validation_policy`
    - If `installation_target` is `none`, stop and confirm no install performed.
@@ -308,35 +355,37 @@ contract.
    - If `governed_validation_policy` is `repo_native`, `work_repos` entries are still used for repo-root resolution
      at runtime; `minimum_commands` is ignored (validators are auto-detected from the repo's native tooling).
 
-   - **Report selected-repo quality-gate readiness (read-only)**
-     - Limit this inventory to repos selected or added in the current setup. Do not
-       rescan every `work_repos` entry during routine setup. If no governed repo is
-       selected, report that no repo inventory was performed.
-     - For each selected repo, report its central registration and exact declared
-       `validator_config` path, if any; whether that path exists; and any evident
-       repo-native validator config path. Do not infer rule coverage from a file name
-       or choose a validator without owner confirmation.
-     - Report `savepoint_validation.minimum_commands` as `UNAVAILABLE` when missing
-       or empty, and as `configured, not executed` when nonempty. Setup does not run
-       these commands or claim they pass. If unavailable, ask whether the owner wants
-       an existing repo-specific command registered; do not invent one or edit target
-       repository settings.
-     - Resolve the effective hook directory with
-       `git -C <target_repo> config --show-origin --get core.hooksPath`; when unset,
-       use `git -C <target_repo> rev-parse --git-path hooks`. Report which
-       `pre-commit`, `commit-msg`, and
-       `pre-push` entrypoints are present there, plus relevant hook config files such
-       as `.pre-commit-config.yaml` or `.githooks/`. Distinguish quality checks from
-       documented operator/safety guards. Do not treat a pre-push approval guard as
-       validation or infer that an uninstalled config is an active hook.
-     - List `.github/workflows/*.yml` and `.yaml` files when present. File presence
-       does not establish a required merge check. Report required-check enforcement
-       as `Unknown` unless live provider branch-protection evidence was directly
-       verified; do not infer it from workflow YAML.
-     - Present one compact row per selected repo with validator config,
-       minimum-command state, effective hook entrypoints, workflow files, and
-       required-check state. Do not write configs, hooks, CI, or branch protection
-       as part of this report.
+6a. **Report selected-repo quality-gate readiness (read-only)**:
+
+- Limit this inventory to repos selected or added in the current setup. Do not
+     rescan every `work_repos` entry during routine setup. If no governed repo is
+     selected, report that no repo inventory was performed.
+- For each selected repo, report its central registration and exact declared
+     `validator_config` path, if any; whether that path exists; and any evident
+     repo-native validator config path. Do not infer rule coverage from a file name
+     or choose a validator without owner confirmation.
+- Report `savepoint_validation.minimum_commands` as `UNAVAILABLE` when missing
+     or empty, and as `configured, not executed` when nonempty. Setup does not run
+     these commands or claim they pass. If unavailable, ask whether the owner wants
+     an existing repo-specific command registered; do not invent one or edit target
+     repository settings.
+- Resolve the effective hook directory with
+     `git -C <target_repo> config --show-origin --get core.hooksPath`; when unset,
+     use `git -C <target_repo> rev-parse --git-path hooks`. Report which
+     `pre-commit`, `commit-msg`, and
+     `pre-push` entrypoints are present there, plus relevant hook config files such
+     as `.pre-commit-config.yaml` or `.githooks/`. Distinguish quality checks from
+     documented operator/safety guards. Do not treat a pre-push approval guard as
+     validation or infer that an uninstalled config is an active hook.
+- List `.github/workflows/*.yml` and `.yaml` files when present. File presence
+     does not establish a required merge check. Report required-check enforcement
+     as `Unknown` unless live provider branch-protection evidence was directly
+     verified; do not infer it from workflow YAML.
+- Present one compact row per selected repo with validator config,
+     minimum-command state, effective hook entrypoints, workflow files, and
+     required-check state. Do not write configs, hooks, CI, or branch protection
+     as part of this report.
+
 7. Check existing installation state for the selected surface and scope:
    - If wrappers already exist at the target scope root, report "already
      installed" and make no changes. Use `--force` only after the requestor
@@ -348,7 +397,11 @@ contract.
    - Cowork plugin: `setup_cowork_plugin.bat|.sh [--workspace|--repo] [--output <path>]`
      Packages `.claude/skills/` into a `.plugin` zip for Cowork installation.
      Use `--dry-run` to preview skill count and output path before writing.
-   - Codex skills: `setup_codex_skills.bat|.sh [--workspace|--repo|--user]`
+   - Codex Desktop/CLI/IDE skills:
+     `setup_codex_skills.bat|.sh [--workspace|--repo|--user]`; use the
+     current official Codex paths in `.agents/skills/` or `$HOME/.agents/skills/`.
+     In Desktop, use `/` to find enabled skills or `$` to open the skill picker.
+     `/skills` and `$skill-name` are documented for CLI and IDE extension use.
    - Claude native subagents (`.claude/agents/`):
      `setup_claude_agents.bat|.sh --repo` -- regenerates via `/profiles`
      (`regenerate_profiles.py`) into the repo-local generated surfaces. The
@@ -368,10 +421,12 @@ contract.
    - `plugins/ai-ops-governance/commands/`
    - `plugins/ai-ops-governance/.claude-plugin/`
 
-10. For Codex installs, use primary skills path by default:
-   primary: `.agents/skills/` (or `$HOME/.agents/skills/`); the compatibility
-   mirror (`.codex/skills/` or `$HOME/.codex/skills/`) is on-demand only when
-   explicitly requested.
+10. For Codex installs, use the official primary skills path by default:
+    repository `.agents/skills/` or user `$HOME/.agents/skills/`. The
+    compatibility mirror (`.codex/skills/` or `$HOME/.codex/skills/`) is
+    on-demand only when explicitly requested. If a skill is on disk but absent
+    from the model's initial catalog, follow the Codex Desktop Skill Contract
+    before reinstalling it.
 
 11. If retained ai_ops behavior needs to persist, confirm the source edit
     belongs in tracked repo surfaces and not in the installed runtime folder.
@@ -493,3 +548,10 @@ Default lane: Coordinator -> Builder.
 - `01_Resources/templates/config/settings_global_template.json` (global
   `~/.claude/settings.json` template)
 - `00_Admin/scripts/sync_claude_settings.py` (workspace/repo settings sync)
+- [Codex Build skills](https://developers.openai.com/codex/skills/) (official
+  local skill format, discovery paths, invocation, and catalog budget; checked
+  2026-11-24)
+- [Codex Desktop slash commands](https://learn.chatgpt.com/docs/reference/slash-commands)
+  (enabled skills in `/` and `$` skill picker; checked 2026-11-24)
+- [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+  (`skills.max_context_tokens`; checked 2026-11-24)

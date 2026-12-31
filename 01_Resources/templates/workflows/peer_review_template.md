@@ -55,6 +55,11 @@ Narrative-only evidence is not acceptable in `strict` reviews.
 | E-01 | file | `<path/to/file.md:42>` | `<observed content>` |
 | E-02 | command | `<command>` | `<key line>` |
 
+For an applicable review, record the first-consumer trace in one existing
+evidence-ledger row and link supporting evidence from that row. Follow
+`/crosscheck` for the trigger, required trace fields, blocking, history, and
+non-applicability rules.
+
 ## CSCC (Cold-Start Capacity Constrained) Readiness Audit
 
 | Check | Status | Evidence |

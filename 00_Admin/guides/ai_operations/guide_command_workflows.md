@@ -98,7 +98,8 @@ Direct support targets (setup scripts available):
 | --- | --- | --- |
 | Claude Code | `.claude/skills/` (workspace-root recommended) | Markdown wrappers |
 | Claude App (web/desktop) | none | Instructions-only via direct workflow reference |
-| Codex CLI | `.agents/skills/` (recommended), `.codex/skills/` (compat mirror) | Markdown wrappers |
+| Codex Desktop | `.agents/skills/` in the active repo or `$HOME/.agents/skills/` for user scope | Enabled skills appear in the `/` menu; `$` opens the skill picker |
+| Codex CLI / IDE | `.agents/skills/` (recommended), `.codex/skills/` (compat mirror) | `/skills` or `$skill-name` |
 | Cursor | `.cursor/commands/` | Markdown |
 | Gemini CLI | `.gemini/commands/` | TOML |
 | GitHub Copilot | `.github/copilot-instructions.md`, `.claude/skills/`, `.github/skills/` | Instructions + SKILL.md skills |

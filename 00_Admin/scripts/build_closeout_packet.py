@@ -430,13 +430,13 @@ def _status_paths(repo: Path) -> set[str]:
 def index_snapshot(repo: Path, *, exclude_paths: set[str] | None = None) -> dict[str, Any]:
     excluded = exclude_paths or set()
     pathspec = ["--", ".", *[f":(exclude){path}" for path in sorted(excluded)]]
-    names = _git(repo, "diff", "--cached", "--name-only", "-z", "HEAD", *pathspec, text=False)
+    names = _git(repo, "diff", "--cached", "--no-renames", "--name-only", "-z", "HEAD", *pathspec, text=False)
     paths = sorted(
         _safe_path(value.decode("utf-8"))
         for value in names.split(b"\0")
         if value
     )
-    binary_diff = _git(repo, "diff", "--cached", "--binary", "HEAD", *pathspec, text=False)
+    binary_diff = _git(repo, "diff", "--cached", "--no-renames", "--binary", "HEAD", *pathspec, text=False)
     raw_index_entries = _git(repo, "ls-files", "-s", "-z", text=False)
     index_entries = b"\0".join(
         record
@@ -635,18 +635,47 @@ def _file_mode(repo: Path, path: Path, head_mode: str | None) -> str:
     return "100755" if stat.S_IXUSR & path.stat().st_mode else "100644"
 
 
+def _worktree_blob_hashes(repo: Path, paths: list[str]) -> dict[str, str]:
+    """Hash validated repo paths in one Git process, preserving per-path filters."""
+    ordinary = [path for path in paths if not any(ord(c) < 32 or c in '"\\' for c in path)]
+    unusual = set(paths) - set(ordinary)
+    hashes: dict[str, str] = {}
+    if ordinary:
+        completed = subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "--stdin-paths"],
+            input=("\n".join(ordinary) + "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=_git_env(),
+            check=False,
+        )
+        if completed.returncode:
+            raise PacketError("git hash-object failed: " + completed.stderr.decode("utf-8", "replace").strip())
+        values = completed.stdout.decode("ascii").splitlines()
+        if len(values) != len(ordinary) or any(not HEX40.fullmatch(value) for value in values):
+            raise PacketError("git hash-object returned an invalid batch")
+        hashes.update(zip(ordinary, values, strict=True))
+    for path in unusual:
+        hashes[path] = str(_git(repo, "hash-object", f"--path={path}", str(repo / path)))
+    return hashes
+
+
 def projection(repo: Path, include: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, Any]]:
     head = _head_tree(repo)
     changed = _status_paths(repo)
     changes: list[dict[str, Any]] = []
     projected = dict(head)
+    worktree_paths = {}
     for path in include:
         if path not in changed:
             raise PacketError(f"include path is not dirty in the worktree: {path}")
-        worktree_path = _repo_file(repo, path)
+        worktree_paths[path] = _repo_file(repo, path)
+    blob_hashes = _worktree_blob_hashes(repo, [path for path, file in worktree_paths.items() if file.exists()])
+    for path in include:
+        worktree_path = worktree_paths[path]
         head_entry = head.get(path)
         if worktree_path.exists():
-            blob_sha1 = str(_git(repo, "hash-object", f"--path={path}", str(worktree_path)))
+            blob_sha1 = blob_hashes[path]
             raw_sha256 = sha256_file(worktree_path)
             mode = _file_mode(repo, worktree_path, head_entry["mode"] if head_entry else None)
             action = "add" if head_entry is None else "modify"

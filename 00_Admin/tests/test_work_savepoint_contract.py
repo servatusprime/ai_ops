@@ -135,7 +135,7 @@ class WorkSavepointContractTests(unittest.TestCase):
             "projected_tree_ready",
             "The policy file is the target's",
             "git rev-parse --git-path hooks",
-            "new approval binding whenever the rerun changes",
+            "Recovery requires new approval whenever the rerun changes the receipt,",
             "A `preparation record` is the records-only closeout output",
             "`linked_only` carries one or more linked IDs as",
         ):
@@ -147,7 +147,8 @@ class WorkSavepointContractTests(unittest.TestCase):
             "scope_pending_confirmation",
             "projected_tree_ready",
             "The policy file is the target's",
-            "The fallback requires a new approval",
+            "Direct commits and manual publication fallbacks are prohibited",
+            "Recovery requires a new approval whenever rerun scope, security, projected",
             "Read them in that order as applicable",
             "A `checkpoint record` is the records-only savepoint output",
             "`linked_only` carries one or more linked IDs as",

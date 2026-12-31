@@ -28,7 +28,8 @@ available in tools that support skill/command folders.
 | AI Tool | Compatibility | How to Use |
 | --- | --- | --- |
 | Claude Code | Direct (wrapper files) | Install to workspace-root `.claude/skills/`, then invoke `/work` |
-| Codex CLI | Direct (wrapper files) | Install to `.agents/skills/` (recommended) with optional `.codex/skills/` compatibility mirror, then invoke `/work` |
+| Codex Desktop | Direct (skills) | Install to repo `.agents/skills/` or user `$HOME/.agents/skills/`; enabled skills appear in the `/` menu, and `$` opens the skill picker |
+| Codex CLI / IDE | Direct (skills) | Install to `.agents/skills/` (recommended); explicitly invoke with `/skills` or `$skill-name` |
 | GitHub Copilot Chat | Instructions + optional skills | Use `.github/copilot-instructions.md` or `AGENTS.md` for repo guidance; supported surfaces can also read project skills from `.claude/skills/` or `.github/skills/` |
 | Cursor | Direct (command wrappers) | Install to `.cursor/commands/` then invoke `/work` |
 | Gemini CLI | Direct (TOML command wrappers) | Install to `.gemini/commands/` then invoke `/work` |

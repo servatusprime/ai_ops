@@ -2,7 +2,7 @@
 description: Validate and record a scoped work-in-progress savepoint; publish through one structured approval turn covering commit, push, and optional PR merge.
 name: work_savepoint
 kind: workflow
-version: 1.9.3
+version: 1.9.4
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -130,6 +130,24 @@ result and `validation_escalated: true`; never silently skip a required check.
 
 ### Publication Route and CI Preflight
 
+Before requesting publication approval, validate the exact intended paths in
+an isolated projected tree using read-only diagnostics or explicitly trusted
+HEAD-bound checks that cannot load projected hooks, configuration, or code.
+An isolated tree or index alone does not make executable checks trusted. Do not
+run changed hooks or configuration before security admission and approval.
+Record commands, results, and any checks deferred to the approved packet applier.
+Route any fixes through `/work`, then revalidate and rebuild the security receipt
+before the approval preview. Checks that depend on the staged tree must use the
+projected index and corresponding receipt.
+
+Publish through `00_Admin/scripts/apply_closeout_packet.py` and the approved
+push route. The applier validates and preserves indexed Git configuration for
+Windows hooks, including empty values. A direct shell commit can lose those
+values across the hook boundary. Stop on incomplete configuration or hook
+failure, preserve the pre-commit backup and verify restoration of unrelated
+edits before retrying. Never bypass hooks. A changed bound scope needs a new
+approval.
+
 The default checkpoint is read-only and does not enter this publication lane.
 Only when `--commit` is requested, before approval, resolve and record the
 provider publication route:
@@ -219,7 +237,7 @@ configuration changes from this lane.
 | inspect | `git -C <repo> status --short`, `log`, `diff` | read-only |
 | stage | `git -C <repo_root> add -- <approved include paths>` | final approval |
 | inspect staged | `git diff --cached --name-only` | read-only |
-| commit | `git -C <repo> commit -m <approved savepoint message>` | commit row |
+| commit | `python 00_Admin/scripts/apply_closeout_packet.py --packet <packet> --approval-file <approval>` | commit row |
 | push | `git -C <repo> push <approved_remote> <approved_branch>` | push row |
 | create/update PR | GitHub provider action | PR row |
 | merge PR | provider action with approved PR, head, base, and method | merge row |
@@ -373,21 +391,15 @@ Prefer `build_closeout_packet.py` and `apply_closeout_packet.py` for a stable
 active-work set with no archival need. The packet applier stages only approved
 paths, preserves unrelated index entries, runs isolated and real-index hooks,
 and verifies the resulting tree. Before push, run its `--verify-push` mode. If
-packet tooling fails, preserve the evidence and use the exact manual fallback;
-do not broaden scope or bypass hooks.
-
-Without packet tooling, after staging run `git diff --cached --name-only` and
-stop before commit unless it equals the approved include set exactly. Commit only
-after the approved commit row and all required checks pass. Push only after the
+packet tooling fails, preserve the evidence and stop for recovery through the
+workflow. Direct commits and manual publication fallbacks are prohibited.
+Push only after the
 approved push row names the packet-bound commit, remote, and branch. If push
 fails, preserve the local commit and report its exact hash, remote and branch;
 emit `push_escalation: pr_required` for a protected-branch or remote rejection,
 `push_escalation: auth_failure` for authentication, and never create a PR, merge,
 retry with a wider command, or change the remote automatically.
-The manual fallback must verify the resulting commit SHA, parent, tree, and
-message before any push.
-
-The fallback requires a new approval whenever rerun scope, security, projected
+Recovery requires a new approval whenever rerun scope, security, projected
 tree, packet, or receipt hashes change. Stop before staging, present the changed
 values, and do not reuse the prior approval; unchanged exact bindings may reuse
 it.

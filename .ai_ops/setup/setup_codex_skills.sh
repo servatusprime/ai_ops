@@ -197,10 +197,7 @@ run_codex_export_generator() {
     gen_install_root="$HOME"
   fi
 
-  gen_targets="plugin claude codex"
-  if [ "$scope" != "repo" ]; then
-    gen_targets="claude codex"
-  fi
+  gen_targets="codex"
 
   set -- "$REPO_ROOT/00_Admin/scripts/generate_workflow_exports.py" \
     --targets $gen_targets --scope "$gen_scope"
@@ -239,13 +236,6 @@ generator_attempted="0"
 if run_codex_export_generator; then
   echo "Generated Codex wrappers via generate_workflow_exports.py."
   echo "Primary install target: $PRIMARY_SKILLS_DIR"
-  # This generator call also includes the "claude" target and writes
-  # .claude/skills/ alongside .agents/skills/ -- disclose it explicitly.
-  case "$scope" in
-    workspace) echo "Also wrote Claude-surface skills to: $WORKSPACE_ROOT/.claude/skills" ;;
-    user) echo "Also wrote Claude-surface skills to: $HOME/.claude/skills" ;;
-    *) echo "Also wrote Claude-surface skills to: $REPO_ROOT/.claude/skills" ;;
-  esac
   if [ "$install_compat" = "1" ]; then
     echo "Compatibility install target: $COMPAT_SKILLS_DIR"
   else
@@ -260,7 +250,8 @@ if run_codex_export_generator; then
   echo "  Skip confirmation prompt:        ./.ai_ops/setup/setup_codex_skills.sh --repo --force"
   echo "  Preview only:                    ./.ai_ops/setup/setup_codex_skills.sh --dry-run"
   echo ""
-  echo "In Codex VS Code chat, type '\$' to browse skills or run '/skills'."
+  echo "Codex Desktop: type / to browse enabled skills, or \$ to open the skill picker."
+  echo "Codex CLI or IDE extension: use /skills or type \$skill-name."
   exit 0
 else
   generator_status=$?

@@ -283,6 +283,13 @@ interpreter can still run Git, and `--no-verify` skips client-side hooks. No
 agent (Claude, Codex, or other) may use these routes to bypass the closeout
 security gate.
 
+Route every agent-initiated commit through `/work_savepoint --commit` or
+`/closeout`, including commits in governed repositories. Use the packet applier
+after the workflow's exact commit approval and obtain separate push approval.
+Direct shell commits bypass the publication preflight and are prohibited.
+If the workflow cannot verify the target's hooks or runtime, stop and report
+the missing evidence.
+
 `.claude/settings.local.json` is a machine-local overlay. It may retain the
 workspace write-guard hook and the contained temp-directory environment.
 Dynamic package execution from hooks is disabled until a repository-local

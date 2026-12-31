@@ -109,20 +109,46 @@ class ClaudeSettingsPolicyTests(unittest.TestCase):
             "git diff --check",
             "git log -1 --oneline",
             "rg --files",
+            "git stash list",
+            "git stash show -p",
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.classify("Bash", command), "allow")
 
     def test_other_existing_local_git_mutations_remain_approval_gated(self) -> None:
-        # Merge and stash are approval-gated in the current portable template;
-        # add and mv remain locally allowed by scope.
+        # Merge, rm, reset and stash writes require approval. Add, mv and stash reads remain allowed.
         for command in (
             "git add file.txt",
             "git mv old.txt new.txt",
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.classify("Bash", command), "allow")
-        for command in ("git merge topic", "git stash push -m sample"):
+        for command in (
+            "git merge topic",
+            "git rm -f tracked.txt",
+            "git rm --force tracked.txt",
+            "git rm --cached -q tracked.txt",
+            "git reset -q HEAD~1",
+            "git reset -q -- tracked.txt",
+            "git reset HEAD -- tracked.txt",
+            "git reset -- tracked.txt",
+            "git reset HEAD~1",
+            "git stash push -m sample",
+            "git stash",
+            "git stash -u",
+            "git stash pop",
+            "git stash apply",
+            "git stash drop",
+            "git stash clear",
+            "git stash branch topic",
+            "git -C repo stash push",
+            "git reset --hard",
+            "git reset --hard HEAD~1",
+            "git reset --soft HEAD~1",
+            "git reset --merge",
+            "git reset --keep",
+            "git -C repo reset --hard",
+        ):
             with self.subTest(command=command):
                 self.assertEqual(self.classify("Bash", command), "ask")
 
@@ -192,7 +218,7 @@ class ClaudeSettingsPolicyTests(unittest.TestCase):
 
         allow, ask, deny = module.extract_permissions(self.settings)
         conflicting = (
-            "Bash(git rm:*)",
+            "Bash(git reset:*)",
             "Bash(git fetch:*)",
             "Bash(git ls-remote:*)",
             "Bash(gh:*)",
