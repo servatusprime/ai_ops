@@ -16,6 +16,12 @@ Generated lane-aligned subagent definitions managed by `/profiles`.
 | `ai-ops-closer.md` | Validation and closeout execution | `Closer` | `default` | `/closeout`, `/harvest` |
 | `ai-ops-linter.md` | Mechanical validation checks | `Linter` | `default` | `/lint`, validation gates in `/closeout` and `/crosscheck` |
 
+`permissionMode` is a default, not enforcement, and plugin agents ignore it.
+The native (`.claude/agents/`) reviewer differs from the plugin one: it has
+`Write` for its review report, defaults to `default` mode and carries the
+sandbox write guard. The researcher has read-only tools. The workflow column is
+routing, not the preloaded skill list.
+
 ## Canonical Routing Matrix
 
 These generated plugin profiles are derivative routing surfaces. They do not
@@ -34,12 +40,16 @@ replace the canonical lane schema in `AGENTS.md`; they map back to it.
 
 ## Delegation Payload Contract (Derivative Surface)
 
+The brief's one home is
+`00_Admin/guides/ai_operations/guide_ai_facing_protocol.md` ("The Brief"). This
+section is a derivative summary of it.
+
 When the lead agent delegates to one of these plugin profiles, the minimum
 payload should stay aligned to Workbook A canon:
 
 - `task_brief`: the scoped Delegation Brief or queue item the child is expected to satisfy
 - `context_pack`: cited workbook, target files, and supporting evidence needed for the task
-- `permission_envelope`: frontmatter `tools` and `permissionMode`, plus any narrower lead-agent constraints
+- `permission_envelope`: frontmatter `tools`, plus any narrower lead-agent constraints (`permissionMode` is a default only)
 - `skill_surface`: the listed workflow skills, used only when the delegated task calls for them
 - `return_contract`: evidence-backed outcomes, blockers, and file references mapped to the delegated acceptance criteria
 

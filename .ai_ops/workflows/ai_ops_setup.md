@@ -2,7 +2,7 @@
 name: ai_ops_setup
 description: Run ai_ops setup scripts for skills, commands, and supported instruction surfaces
 kind: workflow
-version: 0.3.8
+version: 0.3.9
 status: active
 owner: ai_ops
 license: Apache-2.0
@@ -461,10 +461,11 @@ contract.
   confirming the path is ignored. If it already exists, merge only the `hooks`
   key and preserve all other settings such as `env` and `permissions`; never
   replace the whole file with this hooks-only template. Review the exact change
-  and stop if existing hook definitions conflict. The template keeps only the
-  read-only SessionStart context injection and advisory PreToolUse Level 4 path
-  warning. The dynamic PostToolUse npx Markdown hook is disabled pending a
-  repository-local integrity-controlled replacement."
+  and stop if existing hook definitions conflict. The template holds one hook,
+  the blocking PreToolUse workspace write guard. The dynamic PostToolUse npx
+  Markdown hook is disabled pending a repository-local integrity-controlled
+  replacement. After editing a settings file, confirm in a new session that a
+  write to a protected path is denied."
 - "Keep `.claude/settings.local.json` for hooks and machine-local overrides only.
   Do not duplicate `allow`/`deny` entries that already appear in the committed
   `.claude/settings.json`. The two-file separation is: `settings.json` (committed,

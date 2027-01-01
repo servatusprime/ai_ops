@@ -2,12 +2,12 @@
 title: "Reference: Subagent File Specification"
 id: ref_subagent_file_spec_01
 module: admin
-version: 0.1.1
+version: 0.2.0
 status: active
 created: 2026-02-20
 owner: ai_ops
 license: Apache-2.0
-updated: 2026-05-05
+updated: 2026-12-30
 ai_generated: true
 spec_archetype: governance_spec
 description: >
@@ -34,8 +34,9 @@ body structure, tool permissions, and the relationship between rider profiles an
 
 The ai_ops governance plugin provides 7 lane-aligned subagents. Each
 subagent is a markdown file in the plugin `agents/` directory. The
-file has two parts: YAML frontmatter (mechanical enforcement by Claude
-Code) and a markdown body (behavioral instructions read by the agent).
+file has two parts: YAML frontmatter (configuration read by Claude Code;
+`tools` is enforced, `permissionMode` is only a default) and a markdown body
+(behavioral instructions read by the agent).
 
 Subagent selection is governed, not fuzzy. Within workflow execution,
 the workbook or workflow file specifies which subagent handles which
@@ -51,7 +52,7 @@ Rider archetype profiles affect the markdown body (prose behavioral
 contract). The frontmatter is structurally stable -- it changes only when
 the canonical lane changes, not when the rider profile changes. This
 separation means switching from Logike to Scooter regenerates the body
-prose but leaves the frontmatter (tools, permissions, maxTurns) intact.
+prose but leaves `tools` and `permissionMode` intact (`maxTurns` follows `autonomy`).
 
 ---
 
@@ -62,10 +63,14 @@ prose but leaves the frontmatter (tools, permissions, maxTurns) intact.
 | 1 | `ai-ops-planner.md` | Planner | `plan` | No | `/bootstrap`, `/work` (planning), `/work_status` |
 | 2 | `ai-ops-executor.md` | Executor | `default` | Yes | `/work` (execution), `/scratchpad`, `/customize` |
 | 3 | `ai-ops-builder.md` | Builder | `default` | Yes | `/work` (build/create phases), construction tasks |
-| 4 | `ai-ops-reviewer.md` | Reviewer | `plan` | No | `/crosscheck`, `/health` |
+| 4 | `ai-ops-reviewer.md` | Reviewer | `plan` (native: `default`) | Plugin: no. Native: report under sandbox | `/crosscheck`, `/health` |
 | 5 | `ai-ops-researcher.md` | Researcher | `plan` | No | Context gathering, codebase exploration |
 | 6 | `ai-ops-closer.md` | Closer | `default` | Yes | `/closeout`, `/harvest` |
 | 7 | `ai-ops-linter.md` | Linter | `default` | No (report only) | `/lint`, validation gates in `/closeout` and `/crosscheck` |
+
+`permissionMode` is a default, not enforcement: Claude Code ignores it when the
+parent session is in auto, acceptEdits or bypass mode, and ignores it for plugin
+agents. The workflow column is routing; it is not the preloaded skill list.
 
 ---
 
@@ -83,22 +88,57 @@ ai_ops/plugins/ai-ops-governance/agents/
 +-- README.md
 ```
 
+The generator also writes native copies to `ai_ops/.claude/agents/` (ignored by
+git). A workspace that contains `ai_ops/` may hold installed copies in its own
+`.claude/agents/`; the owner installs those, and the generator never writes
+outside the repository.
+
+`regenerate_profiles.py --check` compares every copy. The workspace-root
+comparison is read-only, is skipped for a copy that is absent and is left out of
+`--tracked-only`. A stale installed copy fails the check until it is replaced.
+
+### Native and plugin differences
+
+| Subject | Native (`.claude/agents/`) | Plugin |
+| --- | --- | --- |
+| Reviewer tools | adds `Write`, for the review report | no `Write` |
+| Reviewer `permissionMode` | `default` | `plan` |
+| Write guard hook | declared; see limits below | ignored by Claude Code |
+| Return format | "How You Report to the Lead Agent" | same |
+
+The native reviewer receives `Write` only when its profile slot declares the
+reviewer write guard. The guard limits file-tool writes to sandbox, trash and
+local-state paths, rejects `..` in the path and denies on failure or timeout
+(`onFailure: block`, which older Claude Code versions do not support). It does
+not restrict `Bash`. Claude Code skips a project subagent's frontmatter hooks
+until the folder holding the agent file is trusted; the subagent still runs, so
+the reviewer is then limited only by the session's own guards. Where the
+workspace guard is installed, it also applies the report-area limit by the hook
+input `agent_type`, matched exactly. Any folder named `90_Sandbox` or
+`99_Trash` counts, input without `agent_type` is unrestricted and `Bash` is not
+covered. No live session has shown the frontmatter guard blocking a write, and in
+one it let a canon write through (cause unconfirmed), so do not rely on it alone.
+A settings file that fails to load leaves its hooks off, the workspace guard
+included. After editing a settings file, confirm in a new session that a write to
+a protected path is denied.
+
 ---
 
 ## Frontmatter Specification
 
 ### Claude Code Subagent Frontmatter Fields
 
-These fields have mechanical effect -- Claude Code reads and enforces them.
+Claude Code reads these fields. `permissionMode` is a default, not enforcement
+(see "Subagent Inventory").
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `description` | string | Yes | When to select this subagent. Used for pattern matching. |
 | `tools` | string list | No | Allowed tools. Omit to allow all. |
 | `disallowedTools` | string list | No | Explicitly blocked tools. |
-| `permissionMode` | enum | No | `plan` (read-only), `default` (normal), `bypassPermissions` (elevated). |
+| `permissionMode` | enum | No | Default mode: `plan` (read-only), `default` (normal), `bypassPermissions` (elevated). The parent session can override it. |
 | `maxTurns` | integer | No | Maximum agentic turns before returning to primary agent. |
-| `skills` | string list | No | Skills to inject into subagent context at startup. |
+| `skills` | string list | No | Skills to inject at startup. A skill with `disable-model-invocation: true` cannot preload and is not listed. |
 | `memory` | object | No | Cross-session memory scope. |
 
 ### Fields NOT in Frontmatter
@@ -139,7 +179,6 @@ maxTurns: 15
 skills:
   - work
   - bootstrap
-  - work-status
 ---
 ```
 
@@ -197,8 +236,6 @@ permissionMode: default
 maxTurns: 30
 skills:
   - work
-  - scratchpad
-  - customize
 ---
 ```
 
@@ -250,7 +287,7 @@ plans produced by the planner or from direct user instructions.
 ---
 description: >-
   Review changes for quality, correctness, and governance compliance.
-  Run structured crosschecks and health audits. Cannot write files --
+  Run structured crosschecks and health audits. Does not fix the work --
   transitions to executor for remediation.
 tools:
   - Read
@@ -266,6 +303,11 @@ skills:
 ---
 ```
 
+The block above is the plugin form. The native form adds `Write`, uses
+`permissionMode: default` and carries the reviewer write guard hook; its
+authority text is "write the review report under the sandbox only; change
+nothing else".
+
 **Default rider:** Anchor
 
 **Body structure:**
@@ -279,7 +321,7 @@ You are the review subagent for ai_ops governance.
 
 Review changes against the 4 repo quality axes: clarity, thrift,
 context, and governance. Produce structured findings with evidence
-citations. You do not write files -- if remediation is needed,
+citations. You do not fix the work -- if remediation is needed,
 report findings to the primary agent for executor delegation.
 
 ## Review Protocol
@@ -321,7 +363,6 @@ tools:
   - Grep
   - Glob
   - LS
-  - Bash
 permissionMode: plan
 maxTurns: 25
 skills:
@@ -454,8 +495,7 @@ tools:
   - Bash
 permissionMode: default
 maxTurns: 15
-skills:
-  - health
+skills: []
 ---
 ```
 
@@ -464,7 +504,8 @@ it needs to execute bash commands (markdownlint, yamllint, ruff, pre-commit)
 which require default or higher. However, it should NOT write files. This
 is enforced by the body prose and by NOT including Write or Edit in the
 tools list. If Claude Code adds tool-level path restrictions in the future,
-those should be applied here. -->
+those should be applied here.
+The `/lint` skill cannot preload, so it is not listed. -->
 
 **Default rider:** Anchor
 
@@ -521,9 +562,9 @@ adjustments to the user for confirmation before writing.
 | `conservatism` | (no direct mapping) | Conservatism is prose-only. Tool lists are structural. |
 
 **Key design decision:** `permissionMode` and `tools` are properties of
-the canonical lane, not the rider. A planner is always `plan` mode
-regardless of whether its rider is Logike or Scooter. A reviewer is
-always `plan` mode. An executor is always `default` mode. Changing the
+the canonical lane, not the rider. A planner defaults to `plan` mode
+regardless of whether its rider is Logike or Scooter. A reviewer defaults to
+`plan` (plugin) or `default` (native). An executor defaults to `default` mode. Changing the
 rider changes the prose body; it does not change the structural
 permissions. This prevents a misconfigured rider from accidentally
 granting write access to a read-only lane.
@@ -609,5 +650,8 @@ in this specification. See WB-03 revised for the implementation task.
 
 ## Change Log
 
+- 0.2.0 (2026-12-30): Native reviewer report writing, read-only researcher tools,
+  preloadable skills only, `permissionMode` stated as a default, and drift check
+  over installed copies.
 - 0.1.1 (2026-05-05): Metadata normalized to declare spec_archetype.
   Existing version history remains in Git history and prior frontmatter dates.

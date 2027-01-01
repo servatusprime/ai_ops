@@ -25,10 +25,14 @@ hooks:
         [^\"]*\"' | head -1 | sed -E 's/.*\"file_path\"[[:space:]]*:[[:space:]]*\"([^\"\
         ]*)\"/\\1/'); if [ -z \"$fp\" ]; then echo \"[REVIEWER GUARD] Blocked: no file_path\
         \ found in tool_input \u2014 failing closed.\" >&2; exit 2; fi; npath=$(printf\
-        \ '%s' \"$fp\" | tr '\\\\\\\\' '/'); if ! printf '%s' \"$npath\" | grep -qE\
-        \ '(^|/)(90_Sandbox|99_Trash)(/|$)|(^|/)\\.ai_ops/local(/|$)'; then echo \"\
-        [REVIEWER GUARD] Write outside sandbox blocked: $fp \u2014 reviewer lane is\
-        \ read/report-only except in sandbox.\" >&2; exit 2; fi; exit 0"
+        \ '%s' \"$fp\" | tr '\\\\\\\\' '/' | tr -s '/'); if printf '%s' \"$npath\" |\
+        \ grep -qE '(^|/)\\.\\.[. ]*(/|$)'; then echo \"[REVIEWER GUARD] Blocked: traversal\
+        \ syntax in path: $fp\" >&2; exit 2; fi; if ! printf '%s' \"$npath\" | grep\
+        \ -qE '(^|/)(90_Sandbox|99_Trash)(/|$)|(^|/)\\.ai_ops/local(/|$)'; then echo\
+        \ \"[REVIEWER GUARD] Write outside sandbox blocked: $fp \u2014 reviewer lane\
+        \ is read/report-only except in sandbox.\" >&2; exit 2; fi; exit 0"
+      timeout: 10
+      onFailure: block
 memory: null
 ---
 
@@ -57,7 +61,7 @@ Best fit:
 
 - `task_brief`: treat the Delegation Brief or cited queue item as the authoritative scoped objective for this lane.
 - `context_pack`: read the cited workbook, target files, and supporting evidence first; call out missing context instead of inferring omitted parent intent.
-- `permission_envelope`: obey frontmatter `tools` and `permissionMode` (`plan`), plus any narrower lead-agent constraints.
+- `permission_envelope`: obey frontmatter `tools` plus any narrower lead-agent constraints. `permissionMode` (`plan`) is a default the runtime may ignore, not enforcement.
 - `skill_surface`: use only the listed skills when the delegated task explicitly calls for them.
 - `return_contract`: report against the delegated acceptance criteria with evidence and blockers, not just free-form observations.
 
@@ -77,6 +81,7 @@ Best fit:
 
 ## How You Report to the Lead Agent
 
+- State `Disposition: completed | blocked | partial | failed`, then the result and any changed paths.
 - Return a structured summary with outcomes, evidence, and blockers.
 - Include concrete file paths and line references for findings.
 - Distinguish observed facts from inferred recommendations.
@@ -92,7 +97,7 @@ Best fit:
 <!--
 Managed by ai_ops /profiles
 generated_at: 2026-04-12T00:00:00Z
-source_hash: 0c1996a7ab84
+source_hash: 287ffb32a49e
 role: ai-ops-reviewer
 profile_id: anchor
 crew_preset: default

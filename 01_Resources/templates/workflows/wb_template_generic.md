@@ -3,13 +3,14 @@ title: "<Workbook title>"
 id: wb_<topic>_<scope>
 status: planned
 license: Apache-2.0
-version: 0.1.2
+version: 0.1.3
 created: YYYY-MM-DD
 last_updated: YYYY-MM-DD
 owner: ai_ops
 ai_role: executor
 model_profile: "medium"  # low | medium | high | maximum; see AGENTS.md "AI Model Level Reference"
 authority_level: 3
+review_ref: null  # Level 3+: repo-relative path of the passing review report before status completed (VS043)
 execution_mode: parallel_safe
 execution_topology: single_agent  # change only for material delegation (trigger table)
 activated_lanes: [Coordinator, Executor, Reviewer]
@@ -92,6 +93,9 @@ Evaluate each row when drafting this workbook and again in Phase 0 (task 0.4). W
 ### Phase 1: <phase name> (Agent -- Level <n>)
 
 - [ ] 1.1 <verb, target path, expected result; the Verification Checklist checks it> **[Agent]**
+- [ ] 1.2 <delegated task; delegated tasks carry the two lines below> **[Agent]**
+  - writes: <paths the child may change, or none>
+  - done when: <observable result the lead checks>
 
 **-> Ph 1 complete when:** <observable condition>
 
@@ -122,9 +126,17 @@ Evaluate each row when drafting this workbook and again in Phase 0 (task 0.4). W
 
 ## Outputs and Target Files
 
-| Path | Change | Proven by |
-| --- | --- | --- |
-| <path> | <create, edit or move> | <validator or check> |
+| Path | Change | Proven by | Consumer |
+| --- | --- | --- | --- |
+| <path> | <create, edit or move> | <validator or check> | <who or what uses it> |
+
+## Draft and Script Dispositions
+
+<!-- One row per file under <bundle>/drafts/<workbook_id>/ (VS042). Item is relative to the bundle folder. Disposition is "placed: <repo path> sha256:<hash of the draft>" or a reason it is not placed. Before recording "placed", confirm once that draft and target match (sha256sum on both); later target edits are not rechecked. Drafts and scripts elsewhere in the bundle are checked once every workbook in it is completed, so never while one, a deferred one included, stays open. Run the validator after status: completed and before archiving; an archived workbook is never checked. Delete the placeholder row when there is nothing to record. -->
+
+| Item | Disposition |
+| --- | --- |
+| <drafts/<workbook_id>/file> | <placed: path sha256:hash, or the reason> |
 
 ## Validation Commands
 

@@ -1,17 +1,16 @@
 ---
 title: "Reference: AI-Facing Communication Protocol"
 id: ref_ai_facing_protocol_01
-version: 0.1.1
+version: 0.2.0
 status: active
 created: 2026-02-20
-last_updated: 2026-07-22
+last_updated: 2026-12-30
 owner: ai_ops
 license: Apache-2.0
 description: >
-  Uniform return format for all subagents when reporting to the primary agent.
-  This protocol is invariant across rider profiles. It defines the
-  structured output format that enables the primary agent to parse, relay,
-  and present subagent results to the human.
+  The brief a lead hands a delegated child, and the uniform format the child
+  returns. The protocol is invariant across rider profiles, so the primary
+  agent can parse, relay, and present subagent results to the human.
 related_refs:
   - 00_Admin/specs/spec_subagent_file.md
   - 02_Modules/01_agent_profiles/guide_prose_generation.md
@@ -23,8 +22,8 @@ related_refs:
 
 ## Purpose
 
-Defines the uniform return format all subagents must use when reporting results to the primary agent.
-This protocol is invariant across rider profiles and enables structured parsing and relay of subagent output.
+Defines the delegation brief and the uniform return format all subagents must use when reporting results to the
+primary agent. This protocol is invariant across rider profiles and enables structured parsing and relay of subagent output.
 
 ## Compacted Context
 
@@ -42,21 +41,29 @@ the active rider's relational sliders.
 
 ---
 
-## Protocol Format
+## The Brief
 
-A subagent return carries a **task-specific minimum**, not a fixed section set.
-Include exactly what the task produced; omit what does not apply. Do not emit
-empty placeholder sections -- an omitted section and a section reading "None"
-carry the same information, and the placeholder costs tokens on every return.
+This section is the one home for what a lead hands a delegated child. Other
+documents point here and do not restate the field list. The return format is in
+"Protocol Format" below.
 
-Required in every return:
+The lead writes the brief from the workbook task, so a cold-start agent can
+rebuild it.
 
-- **Disposition** -- one of `completed | blocked | partial | failed`.
-- **Result** -- what was done or found, and the changed paths if the task wrote
-  anything. Bottom line up front.
-- **Evidence** -- required whenever the return makes a claim. Evidence must be
-  capable of observing the claim it supports (`file:line`, command + key
-  output). A claim without evidence is not acceptable.
+| Field | Source |
+| --- | --- |
+| Goal | task line |
+| Done when | task `done when:` line |
+| May write | task `writes:` line, or `none` |
+| Read first | task and workbook paths |
+| Authority and stops | workbook `authority_level` and stop conditions |
+| Context | optional task `context:`, at most five lines: why, known, ruled out, uncertain; mark assumptions |
+| Return | paths, evidence, blockers |
+
+`writes:` and `done when:` belong on delegated tasks. Work without a workbook
+(Levels 1 and 2) states in the prompt the goal, `done when:`, `writes: <paths>`
+or `none`, relevant sources and the return condition. A resumed child is given
+its scope again. These are rules; no check enforces them.
 
 ### Delegated Governance Handshake (Conditional)
 
@@ -77,7 +84,27 @@ must not broaden them. A `single_agent` run omits this conditional handshake;
 it does not need empty delegation fields.
 
 The handshake is governance context, not a terminal outcome. Keep the return
-`Disposition` vocabulary below unchanged.
+`Disposition` vocabulary below unchanged. In brief terms, `authority_level` and
+`active_artifact` come from the workbook fields above and `allowed_paths` covers
+"Read first" and "May write".
+
+---
+
+## Protocol Format
+
+A subagent return carries a **task-specific minimum**, not a fixed section set.
+Include exactly what the task produced; omit what does not apply. Do not emit
+empty placeholder sections -- an omitted section and a section reading "None"
+carry the same information, and the placeholder costs tokens on every return.
+
+Required in every return:
+
+- **Disposition** -- one of `completed | blocked | partial | failed`.
+- **Result** -- what was done or found, and the changed paths if the task wrote
+  anything. Bottom line up front.
+- **Evidence** -- required whenever the return makes a claim. Evidence must be
+  capable of observing the claim it supports (`file:line`, command + key
+  output). A claim without evidence is not acceptable.
 
 Include only when applicable:
 
@@ -306,7 +333,8 @@ the lead agent needs those to integrate results reliably.
 ## Body Text for Subagent Files
 
 The "How You Report to the Lead Agent" section in every subagent body is
-**generated**, not hand-written. `00_Admin/scripts/regenerate_profiles.py` is
+**generated**, not hand-written, in both plugin and native
+(`.claude/agents/`) files. `00_Admin/scripts/regenerate_profiles.py` is
 the source of truth for its exact wording; it emits a short report contract
 plus any per-role additions from `spec.report_contract`. Do not hand-edit
 generated agent files, and do not treat the text below as a verbatim mandate --
@@ -317,6 +345,7 @@ The generated contract is equivalent to the task-specific minimum above:
 ```markdown
 ## How You Report to the Lead Agent
 
+- State `Disposition: completed | blocked | partial | failed`, then the result and any changed paths.
 - Return a structured summary with outcomes, evidence, and blockers.
 - Include concrete file paths and line references for findings.
 - Distinguish observed facts from inferred recommendations.

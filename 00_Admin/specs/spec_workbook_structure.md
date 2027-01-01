@@ -4,9 +4,9 @@ id: spec_workbook_structure
 module: admin
 status: active
 license: Apache-2.0
-version: 0.3.6
+version: 0.3.7
 created: 2026-01-31
-updated: 2026-12-16
+updated: 2026-12-30
 owner: ai_ops
 ai_generated: true
 spec_archetype: governance_spec
@@ -203,6 +203,41 @@ freshness beyond its exact workbook and gate bindings, so stale blocking evidenc
 can only keep work paused; it cannot authorize progress or make a terminal
 workbook pass.
 
+### VS042 completeness and VS043 review at completion
+
+Both rules are opt-in per repo through its validator config (`created_after`); ai_ops sets `2026-12-30`, so
+they apply to workbooks created after that date. A missing or unreadable `created` does not skip them. They act
+on a completion claim as VS035 reads it.
+
+VS042 (completeness):
+
+- Every row of the tables with a `Path` or `Consumer` column under `## Outputs and Target Files` names a
+  Consumer; at least one such table is required. Other tables there are not checked.
+- A workbook owns the files under its bundle's `drafts/<workbook_id>/`. Drafts and scripts elsewhere in the
+  bundle are checked once every workbook in the bundle is completed. A `wb_*.md` file counts as a workbook when it has
+  a `status`, or an `id` and an Ordered Execution Queue. A nested workbook's rows are relative to its
+  own folder.
+- Each such file has a row under `## Draft and Script Dispositions` (`Item`, relative to the bundle folder, and
+  `Disposition`): `placed: <path> sha256:<hash of the draft>` or a reason. The author matches draft to target
+  once, at completion; the validator then checks only that the draft still exists with the recorded hash.
+
+VS043 (review): at `authority_level` 3 or higher, front matter `review_ref` names a sandbox report with
+`status: completed`, `reviewer_authored` provenance, a named reviewer other than the workbook owner, this
+workbook's repo-relative `workbook_ref` and one standalone `Verdict: Pass` or `Verdict: Acceptable with notes`.
+Only the verdict line is checked, not the report's Status line. A repeated or unreadable top-level completion
+field fails both rules.
+
+Limits:
+
+- A workbook archived before validation runs is never checked: run the validator after `status: completed` is
+  set and before the bundle is archived.
+- A draft or script outside an owner folder is never checked while any workbook in the bundle, a deferred one
+  included, stays open.
+- Only files in the bundle are seen; code never written and manual fixes are not. Sandbox workbooks are
+  git-ignored, so the rules run only where validation runs locally, and a repo without a validator hook gets
+  them only when someone runs them.
+- A review report can be forged. A pass means declared and bound to this workbook, not proven independent.
+
 Execution Steps content MUST include:
 
 - At least one explicit decision gate (proceed, revise, pause or abort), and
@@ -264,6 +299,7 @@ forbidden. All entries in a block must use the same path anchor convention.
 
 ## Change Log
 
+- 0.3.7 (2026-12-30): Added the completion rules VS042 (completeness) and VS043 (review) and their limits.
 - 0.3.6 (2026-12-16): Permit open tasks in active workbooks while retaining
   declared gate validation and strict completed-workbook checks.
 - 0.3.5 (2026-12-10): Defined the fail-closed R-6 forward_handoff contract and its authority boundary.

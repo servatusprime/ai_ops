@@ -2,11 +2,11 @@
 title: Spec - Infrastructure Change Validation Gate
 id: spec_infrastructure_change_validation_gate
 module: admin
-version: 0.3.0
+version: 0.4.0
 status: active
 license: Apache-2.0
 created: 2026-02-24
-updated: 2026-05-05
+updated: 2026-12-30
 owner: ai_ops
 owners: ["ai_ops"]
 ai_generated: true
@@ -54,7 +54,17 @@ Run this gate when a change touches one or more of:
      that the validator rejects
    - record the failing command and the specific finding; a passing happy-path
      run alone is insufficient
-6. **Closeout Evidence**
+6. **Canonical Reuse** (material canonical code or workflow change)
+   - record the intended outcome, canonical implementation, affected consumer and
+     behavior evidence in the workbook's existing Outputs and Verification sections
+   - exercise a fresh consumer from canonical sources, without manual patches or
+     sandbox dependencies; if a fresh run is unavailable, record the limit and the
+     equivalent behavior evidence, or leave the outcome unverified for an owner
+     decision
+   - review the diff for duplicate logic and missing behavior; extend the existing
+     implementation when it can safely deliver the outcome
+   - a named consumer or a passing structural check alone does not prove reuse
+7. **Closeout Evidence**
    - include commands and outcomes in workbook
    - include unresolved risks explicitly
 
@@ -70,8 +80,10 @@ Run this gate when a change touches one or more of:
 - all required commands executed or explicitly blocked with workaround rationale
 - every new or modified validator has a recorded known-bad rejection
 - rollback action documented
+- each material change has fresh-consumer evidence, or a recorded limit
 
 ## Change Log
 
+- 0.4.0 (2026-12-30): Added the canonical reuse check for material changes.
 - 0.2.0 (2026-05-05): Metadata normalized to declare spec_archetype.
   Existing version history remains in Git history and prior frontmatter dates.

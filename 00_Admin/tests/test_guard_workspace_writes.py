@@ -19,6 +19,13 @@ SPEC = importlib.util.spec_from_file_location("guard_workspace_writes", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+PROFILES_SPEC = importlib.util.spec_from_file_location(
+    "regenerate_profiles_for_guard", ROOT / "00_Admin/scripts/regenerate_profiles.py"
+)
+assert PROFILES_SPEC is not None and PROFILES_SPEC.loader is not None
+PROFILES = importlib.util.module_from_spec(PROFILES_SPEC)
+sys.modules[PROFILES_SPEC.name] = PROFILES
+PROFILES_SPEC.loader.exec_module(PROFILES)
 
 POLICY = """version: 0.1.0
 workspace:
@@ -223,6 +230,77 @@ class GuardWorkspaceWritesTests(unittest.TestCase):
         command = template["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         self.assertIn(">&2", command)
         self.assertIn("exit 2", command)
+
+    def test_report_only_agent_is_limited_to_sandbox_trash_and_local_state(self) -> None:
+        def as_agent(agent: str | None, relative: str) -> dict:
+            payload: dict = {"tool_input": {"file_path": str(self.root / relative)}}
+            if agent:
+                payload["agent_type"] = agent
+            return self.run_hook(self.root, payload, self.config)
+
+        for agent in ("ai-ops-reviewer", "ai-ops-governance:ai-ops-reviewer"):
+            for relative in ("00_Admin/canary.md", "repo/notes.md", "90_Sandbox", "repo/.ai_ops/other.md"):
+                with self.subTest(agent=agent, denied=relative):
+                    self.assert_denied(as_agent(agent, relative), "report-only agent")
+            for relative in ("repo/90_Sandbox/r.md", "99_Trash/r.md", "repo/.ai_ops/local/r.md"):
+                with self.subTest(agent=agent, allowed=relative):
+                    self.assertEqual(as_agent(agent, relative), {})
+        for agent in (None, "ai-ops-executor"):
+            with self.subTest(unrestricted=agent):
+                self.assertEqual(as_agent(agent, "00_Admin/canary.md"), {})
+
+    @unittest.skipUnless(Path(r"C:\Program Files\Git\bin\bash.exe").exists(), "requires Git Bash")
+    def test_reviewer_and_workspace_guards_together_keep_reviewer_writes_in_the_sandbox(self) -> None:
+        profile = PROFILES.load_yaml(ROOT / "02_Modules/01_agent_profiles/base/default_crew.yaml")
+        rendered = PROFILES.render_native_agent_file(
+            role_name="ai-ops-reviewer",
+            spec=PROFILES.ROLE_SPECS["ai-ops-reviewer"],
+            source_hash="test",
+            generated_at="test",
+            max_turns=20,
+            slot_hooks=profile["subagents"]["ai-ops-reviewer"]["hooks"],
+        )
+        frontmatter = PROFILES.yaml.safe_load(rendered.split("---")[1])
+        self.assertIn("Write", frontmatter["tools"])
+        hook = frontmatter["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual("block", hook["onFailure"])
+        self.assertLessEqual(hook["timeout"], 30)
+        command = hook["command"]
+
+        def reviewer_denies(file_path: str) -> bool:
+            result = subprocess.run(
+                [r"C:\Program Files\Git\bin\bash.exe", "-c", command],
+                input=json.dumps({"tool_input": {"file_path": file_path}}), text=True,
+                capture_output=True, check=False,
+            )
+            if result.returncode == 3221225794:
+                self.skipTest("Git Bash is unavailable in the restricted test host")
+            self.assertIn(result.returncode, (0, 2), result.stderr)
+            return result.returncode == 2
+
+        report = str(self.root / "90_Sandbox" / "review_report.md")
+        self.assertFalse(reviewer_denies(report))
+        self.assertEqual({}, self.hook(report))
+        # The reviewer guard rejects traversal by itself, for clones without the workspace guard.
+        for file_path in (
+            "90_Sandbox\\..\\AGENTS.md",
+            "90_Sandbox/../AGENTS.md",
+            "90_Sandbox/.. /AGENTS.md",
+            "../90_Sandbox/x.md",
+            str(self.root) + "\\90_Sandbox\\..\\AGENTS.md",
+        ):
+            with self.subTest(reviewer_only=file_path):
+                self.assertTrue(reviewer_denies(file_path))
+        self.assertFalse(reviewer_denies(str(self.root / "90_Sandbox" / "review..v2.md")))
+        for file_path in (
+            str(self.root / "README.md"),
+            str(self.root / "AGENTS.md"),
+            "90_Sandbox\\..\\AGENTS.md",
+            "90_Sandbox/../AGENTS.md",
+            str(self.root) + "\\90_Sandbox\\..\\AGENTS.md",
+        ):
+            with self.subTest(file_path=file_path):
+                self.assertTrue(reviewer_denies(file_path) or bool(self.hook(file_path)))
 
 
 if __name__ == "__main__":
