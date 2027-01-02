@@ -16,6 +16,18 @@ ai_generated: true
 
 ## Entries
 
+- 2027-01-01 | wb_01_dispatch_and_evidence | Wave 1 of the lead/subagent execution
+  upgrade (Level 4): review and completion rules VS042/VS043, workspace guard
+  denies on failure and limits the report-only reviewer, agent files regenerated,
+  one home for the delegation brief, matching specs, templates and setup workflow.
+  Result accepted by servatusprime. Closeout approval: "Let's run /closeout on
+  Wave 1 including commit and push." completion_scope: item; archive_gate:
+  not_applicable (parent workbundle stays active); future_work: not_applicable.
+  Validation: release-quality gate PASS; full suite 488 tests with one import
+  error because pytest is absent from that interpreter (the module passes under
+  pytest, 25 tests). Not verified: fresh consumer of the plugin agent copies and
+  of the completion rules; why the frontmatter guard did not fire.
+
 - 2026-10-23 | wb_closeout_friction_followon_01_2026-10-23 | Final focused
   completion recheck: `crosscheck_closeout_friction_followon_recheck3_2026-10-23.md`
   returned `ACCEPTABLE WITH NOTES`. F-01 through F-08 are resolved for the

@@ -318,6 +318,7 @@
 |   |   |-- test_graph_artifact_closure.py
 |   |   |-- test_guard_workspace_writes.py
 |   |   |-- test_receipt_archive_relocation.py
+|   |   |-- test_regenerate_profiles.py
 |   |   |-- test_release_quality_gate.py
 |   |   |-- test_resolve_publication_checks.py
 |   |   |-- test_run_family_graph.py

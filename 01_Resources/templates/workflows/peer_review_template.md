@@ -1,6 +1,6 @@
 ---
 title: Crosscheck Review - <subject>
-version: 0.4.1
+version: 0.4.2
 status: active
 license: Apache-2.0
 created: YYYY-MM-DD
@@ -262,6 +262,18 @@ Empty decision or rationale fields remain pending and block convergence.
 ## Review Status
 
 Status: <Acceptable | Acceptable with minor cleanup | Needs revision | Blocking issues>
+
+Verdict: <Pass | Acceptable with notes | Needs revision | Blocking issues>
+
+Keep the verdict line unindented, alone between blank lines and the only one in the report. `Pass` goes with
+Status `Acceptable`, `Acceptable with notes` with `Acceptable with minor cleanup`; `Needs revision` and
+`Blocking issues` do not pass. Only the `Verdict:` line is checked; a `Status` that disagrees with it is not caught.
+(An `active_gate` pause report may instead say `Awaiting owner approval`.)
+
+A delivered report has front matter `status: completed`, `path_basis: repo_root`, a repo-relative
+`workbook_ref`, a named `reviewer` other than the workbook owner and `provenance: reviewer_authored`. A
+completed Level 3+ workbook names the report in `review_ref` (VS043). The check shows the report is declared and
+bound to that workbook, not that it is independent; a report can be forged.
 
 Use Needs revision or Blocking issues only while a `defect` or `governance` Blocker or Major is open;
 `record` findings alone give Acceptable with minor cleanup.

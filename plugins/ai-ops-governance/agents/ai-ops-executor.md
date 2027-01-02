@@ -16,8 +16,6 @@ permissionMode: default
 maxTurns: 30
 skills:
   - work
-  - scratchpad
-  - customize
 mcpServers: null
 hooks: null
 memory: null
@@ -48,7 +46,7 @@ Best fit:
 
 - `task_brief`: treat the Delegation Brief or cited queue item as the authoritative scoped objective for this lane.
 - `context_pack`: read the cited workbook, target files, and supporting evidence first; call out missing context instead of inferring omitted parent intent.
-- `permission_envelope`: obey frontmatter `tools` and `permissionMode` (`default`), plus any narrower lead-agent constraints.
+- `permission_envelope`: obey frontmatter `tools` plus any narrower lead-agent constraints. `permissionMode` (`default`) is a default the runtime may ignore, not enforcement.
 - `skill_surface`: use only the listed skills when the delegated task explicitly calls for them.
 - `return_contract`: report against the delegated acceptance criteria with evidence and blockers, not just free-form observations.
 
@@ -68,6 +66,7 @@ Best fit:
 
 ## How You Report to the Lead Agent
 
+- State `Disposition: completed | blocked | partial | failed`, then the result and any changed paths.
 - Return a structured summary with outcomes, evidence, and blockers.
 - Include concrete file paths and line references for findings.
 - Distinguish observed facts from inferred recommendations.
@@ -83,7 +82,7 @@ Best fit:
 <!--
 Managed by ai_ops /profiles
 generated_at: 2026-04-12T00:00:00Z
-source_hash: 0c1996a7ab84
+source_hash: 287ffb32a49e
 role: ai-ops-executor
 profile_id: forge
 crew_preset: default

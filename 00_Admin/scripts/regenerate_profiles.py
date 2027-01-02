@@ -6,6 +6,12 @@ This script reads profile source YAML and writes deterministic derivative files:
 - 02_Modules/01_agent_profiles/generated/single_agent_profile_map.md
 - 02_Modules/01_agent_profiles/generated/lead_agent_profile_context.md
 - 02_Modules/01_agent_profiles/generated/model_tuning_summary.md
+- .claude/agents/*.md
+
+``--check`` also compares the installed workspace-root copies
+(``<repo parent>/.claude/agents``) when present. That comparison is read-only:
+the generator never writes outside the repository, and ``--tracked-only``
+leaves it out.
 """
 
 from __future__ import annotations
@@ -67,13 +73,19 @@ HOOK_COMMANDS: Dict[str, str] = {
         r'''then echo "[REVIEWER GUARD] Blocked: no file_path found in tool_input — failing closed." >&2; '''
         r'''exit 2; '''
         r'''fi; '''
-        r'''npath=$(printf '%s' "$fp" | tr '\\\\' '/'); '''
+        r'''npath=$(printf '%s' "$fp" | tr '\\\\' '/' | tr -s '/'); '''
+        r'''if printf '%s' "$npath" | grep -qE '(^|/)\.\.[. ]*(/|$)'; '''
+        r'''then echo "[REVIEWER GUARD] Blocked: traversal syntax in path: $fp" >&2; '''
+        r'''exit 2; '''
+        r'''fi; '''
         r'''if ! printf '%s' "$npath" | grep -qE '(^|/)(90_Sandbox|99_Trash)(/|$)|(^|/)\.ai_ops/local(/|$)'; '''
         r'''then echo "[REVIEWER GUARD] Write outside sandbox blocked: $fp — reviewer lane is read/report-only except in sandbox." >&2; '''  # noqa: E501
         r'''exit 2; '''
         r'''fi; exit 0'''
     ),
 }
+
+REVIEWER_GUARD_TIMEOUT_SECONDS = 10
 
 # Built-in fallback only. Prefer 02_Modules/01_agent_profiles/base/rider_archetypes_numeric.yaml.
 # When that YAML file exists, main() loads it and replaces these values at runtime (DQ-09).
@@ -211,6 +223,9 @@ class RoleSpec:
     mcp_servers: List[str] = None  # type: ignore[assignment]
     hooks: List[str] = None  # type: ignore[assignment]
     memory: str = ""
+    # Native (.claude/agents) overrides. Plugin copies never receive these:
+    # plugin agents ignore hooks, so the write guard would not apply to them.
+    native_report_writer: bool = False
 
 
 ROLE_SPECS: Dict[str, RoleSpec] = {
@@ -223,7 +238,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
         tools=["Read", "Grep", "Glob", "LS"],
         permission_mode="plan",
         default_max_turns=15,
-        skills=["work", "bootstrap", "work_status"],
+        skills=["work", "bootstrap"],
         canonical_lanes=["Planner"],
         role_summary=(
             "Read governance files and active artifacts, then return actionable "
@@ -259,7 +274,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
         tools=["Read", "Grep", "Glob", "LS", "Write", "Edit", "Bash"],
         permission_mode="default",
         default_max_turns=30,
-        skills=["work", "scratchpad", "customize"],
+        skills=["work"],
         canonical_lanes=["Executor"],
         role_summary=(
             "Implement approved tasks, keep edits scoped, and report outcomes with "
@@ -292,7 +307,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
         tools=["Read", "Grep", "Glob", "LS", "Write", "Edit", "Bash"],
         permission_mode="default",
         default_max_turns=30,
-        skills=["work", "customize"],
+        skills=["work"],
         canonical_lanes=["Builder"],
         role_summary=(
             "Deliver tooling/configuration changes and explain the structural "
@@ -325,6 +340,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
         permission_mode="plan",
         default_max_turns=20,
         skills=["crosscheck", "health"],
+        native_report_writer=True,
         canonical_lanes=["Reviewer"],
         role_summary=(
             "Run structured reviews against clarity, thrift, context, and governance."
@@ -353,7 +369,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
             "Gather deep codebase and artifact context, synthesize findings, and "
             "surface contradictions or missing evidence."
         ),
-        tools=["Read", "Grep", "Glob", "LS", "Bash"],
+        tools=["Read", "Grep", "Glob", "LS"],
         permission_mode="plan",
         default_max_turns=25,
         skills=["work"],
@@ -422,7 +438,7 @@ ROLE_SPECS: Dict[str, RoleSpec] = {
         tools=["Read", "Grep", "Glob", "LS", "Bash"],
         permission_mode="default",
         default_max_turns=15,
-        skills=["lint"],
+        skills=[],
         canonical_lanes=["Linter"],
         role_summary=(
             "Execute mechanical checks and return pass/fail evidence for gate decisions."
@@ -740,8 +756,9 @@ def build_payload_contract(spec: RoleSpec) -> List[str]:
             "inferring omitted parent intent."
         ),
         (
-            f"- `permission_envelope`: obey frontmatter `tools` and `permissionMode` "
-            f"(`{spec.permission_mode}`), plus any narrower lead-agent constraints."
+            "- `permission_envelope`: obey frontmatter `tools` plus any narrower "
+            f"lead-agent constraints. `permissionMode` (`{spec.permission_mode}`) is "
+            "a default the runtime may ignore, not enforcement."
         ),
         (
             "- `skill_surface`: use only the listed skills when the delegated task "
@@ -753,6 +770,33 @@ def build_payload_contract(spec: RoleSpec) -> List[str]:
             "observations."
         ),
     ]
+
+
+def build_report_block(spec: RoleSpec) -> str:
+    """Return format shared by plugin and native agent files."""
+    report_lines = [
+        "- State `Disposition: completed | blocked | partial | failed`, then the "
+        "result and any changed paths.",
+        "- Return a structured summary with outcomes, evidence, and blockers.",
+        "- Include concrete file paths and line references for findings.",
+        "- Distinguish observed facts from inferred recommendations.",
+    ]
+    report_lines.extend([f"- {line}" for line in spec.report_contract])
+    return "\n".join(report_lines)
+
+
+def render_skills_block(skills: List[str]) -> str:
+    if not skills:
+        return "skills: []"
+    return "skills:\n" + "\n".join([f"  - {item}" for item in skills])
+
+
+def has_reviewer_write_guard(slot_hooks: Dict) -> bool:
+    return any(
+        hook.get("command_id") == "reviewer_write_guard_v1" and "Write" in str(group.get("matcher", "")).split("|")
+        for group in (slot_hooks or {}).get("PreToolUse", [])
+        for hook in group.get("hooks", [])
+    )
 
 
 def render_hooks_block(spec_hooks, slot_hooks) -> str:
@@ -768,6 +812,10 @@ def render_hooks_block(spec_hooks, slot_hooks) -> str:
                 for hook in group.get("hooks", []):
                     command_id = hook.pop("command_id")
                     hook["command"] = HOOK_COMMANDS[command_id]
+                    if command_id == "reviewer_write_guard_v1":
+                        # A crashed or hung guard must deny, not allow.
+                        hook["timeout"] = REVIEWER_GUARD_TIMEOUT_SECONDS
+                        hook["onFailure"] = "block"
         serialized = yaml.dump(materialized, default_flow_style=False, sort_keys=False).strip()
         indented = "\n".join(f"  {line}" if line else "" for line in serialized.splitlines())
         return f"hooks:\n{indented}"
@@ -801,14 +849,8 @@ def render_agent_file(
         role_section = f"{role_section}\n\nBest fit:\n\n{best_fit_lines}"
     lane_markers = "\n".join([f"- {marker}" for marker in build_lane_markers(spec.canonical_lanes)])
     payload_block = "\n".join(build_payload_contract(spec))
-    report_lines = [
-        "- Return a structured summary with outcomes, evidence, and blockers.",
-        "- Include concrete file paths and line references for findings.",
-        "- Distinguish observed facts from inferred recommendations.",
-    ]
-    report_lines.extend([f"- {line}" for line in spec.report_contract])
-    report_block = "\n".join(report_lines)
-    skills_lines = "\n".join([f"  - {item}" for item in spec.skills])
+    report_block = build_report_block(spec)
+    skills_block = render_skills_block(spec.skills)
     tools_lines = "\n".join([f"  - {tool}" for tool in spec.tools])
     metadata_block = profile_comment_block(
         role_name=role_name,
@@ -851,8 +893,7 @@ tools:
 {model_line}{background_block}
 permissionMode: {spec.permission_mode}
 maxTurns: {max_turns}
-skills:
-{skills_lines}
+{skills_block}
 {mcp_block}
 {hooks_block}
 {memory_block}
@@ -915,8 +956,13 @@ def render_native_agent_file(
     Lean output: lane contract and governance pointers only.
     No rider-generated How You Work prose — that belongs in the plugin profile.
     """
-    tools_lines = "\n".join([f"  - {tool}" for tool in spec.tools])
-    skills_lines = "\n".join([f"  - {item}" for item in spec.skills])
+    # Write is granted only together with the guard that limits it.
+    report_writer = spec.native_report_writer and has_reviewer_write_guard(slot_hooks)
+    tools = spec.tools + ["Write"] if report_writer else spec.tools
+    permission_mode = "default" if report_writer else spec.permission_mode
+    tools_lines = "\n".join([f"  - {tool}" for tool in tools])
+    skills_block = render_skills_block(spec.skills)
+    report_block = build_report_block(spec)
     effective_model = slot_model if slot_model else (spec.model or "inherit")
     model_line = f"model: {effective_model}"
     background_line = "background: true" if slot_background else ""
@@ -928,12 +974,15 @@ def render_native_agent_file(
     hooks_block = render_hooks_block(spec.hooks, slot_hooks)
 
     canonical_lane = spec.canonical_lanes[0] if spec.canonical_lanes else role_name
-    is_read_only = spec.permission_mode == "plan"
-    authority_note = (
-        "Read-only. No file writes permitted. Stop and return blocked if execution is required."
-        if is_read_only
-        else "Write-permitted within delegated scope. Follow Pre-Write Authority Guard for every write."
-    )
+    if report_writer:
+        authority_note = (
+            "Report-only: write the review report under the sandbox only; change nothing else. "
+            "Stop and return blocked if execution is required."
+        )
+    elif spec.permission_mode == "plan":
+        authority_note = "Read-only. No file writes permitted. Stop and return blocked if execution is required."
+    else:
+        authority_note = "Write-permitted within delegated scope. Follow Pre-Write Authority Guard for every write."
 
     protocol_lines = "\n".join([f"- {line}" for line in spec.protocol])
 
@@ -945,10 +994,9 @@ tools:
 {tools_lines}
 {disallowed_block}
 {model_line}{background_block}
-permissionMode: {spec.permission_mode}
+permissionMode: {permission_mode}
 maxTurns: {max_turns}
-skills:
-{skills_lines}
+{skills_block}
 mcpServers: null
 {hooks_block}
 memory: null
@@ -965,10 +1013,15 @@ You are the **{canonical_lane}** lane agent for ai_ops governance.
 - **Canonical lane**: `{canonical_lane}`
 - **Purpose**: {spec.role_summary}
 - **Authority posture**: {authority_note}
+- **Permission mode**: `permissionMode: {permission_mode}` is a default the parent can override; not enforcement.
 
 ## Operating Protocol
 
 {protocol_lines}
+
+## How You Report to the Lead Agent
+
+{report_block}
 
 ## Stop Conditions
 
@@ -1194,7 +1247,7 @@ Generated by `00_Admin/scripts/regenerate_profiles.py`.
 """
 
 
-GENERATOR_FORMAT_VERSION = "2"
+GENERATOR_FORMAT_VERSION = "3"
 REPARSE_POINT = 0x400
 
 
@@ -1319,6 +1372,16 @@ def write_text(
         if temp_name:
             Path(temp_name).unlink(missing_ok=True)
         raise
+
+
+def find_stale_installed_copies(expected: Dict[str, str], installed_dir: Path) -> List[Path]:
+    """Read-only drift check of installed agent copies; absent copies are skipped."""
+    stale: List[Path] = []
+    for name, content in expected.items():
+        target = installed_dir / name
+        if target.is_file() and target.read_text(encoding="utf-8", errors="replace") != content.strip() + "\n":
+            stale.append(target)
+    return stale
 
 
 def main() -> int:
@@ -1615,6 +1678,7 @@ def main() -> int:
     # These are lean downstream outputs derived from plugin profiles.
     # Coordinator is intentionally absent (lead lane; no worker profile file).
     native_agents_dir = repo_root / ".claude" / "agents"
+    native_expected: Dict[str, str] = {}
     for role_name, spec in ROLE_SPECS.items():
         slot_data = profile["subagents"].get(role_name, {})
         rider = slot_data.get("rider", "")
@@ -1639,6 +1703,7 @@ def main() -> int:
         )
         native_target = native_agents_dir / f"{role_name}.md"
         write_generated(native_target, native_content, tracked=False)
+        native_expected[native_target.name] = native_content
         written_files.append(native_target)
 
     print("[OK] Profile regeneration completed.")
@@ -1647,10 +1712,17 @@ def main() -> int:
     print(f"Model tuning source: {model_tuning_path}")
     print(f"Source hash: {source_hash}")
     if args.check:
+        installed_dir = repo_root.parent / ".claude" / "agents"
+        installed_stale = [] if args.tracked_only else find_stale_installed_copies(native_expected, installed_dir)
         if stale_paths:
             print("[FAIL] Generated derivative drift detected:")
             for path in stale_paths:
                 print(f"- {path.relative_to(repo_root)}")
+        if installed_stale:
+            print("[FAIL] Installed workspace-root copy drift detected (read-only check; owner installs):")
+            for path in installed_stale:
+                print(f"- {path}")
+        if stale_paths or installed_stale:
             return 1
         print("Files match generated derivatives (check, no writes):")
     elif args.dry_run:

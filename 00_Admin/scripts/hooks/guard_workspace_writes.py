@@ -46,6 +46,27 @@ POLICY_PATHS = (
     "01_Resources/templates/config",
 )
 
+# Lanes that may write only report and scratch areas. A subagent's own frontmatter
+# hook can be skipped by the runtime; this settings-level guard still runs for it.
+# Limits: any folder named 90_Sandbox or 99_Trash counts, the agent name must
+# match exactly, input without agent_type is unrestricted, and Bash is not covered.
+REPORT_ONLY_AGENTS = ("ai-ops-reviewer",)
+
+
+def outside_report_areas(payload: dict[str, Any], root: Path, target: Path) -> bool:
+    """True when a report-only subagent targets anything but sandbox, trash or local state."""
+    agent = payload.get("agent_type")
+    if not isinstance(agent, str) or agent.split(":")[-1] not in REPORT_ONLY_AGENTS:
+        return False
+    base = os.path.normcase(str(root.resolve())).casefold().rstrip("\\/")
+    key = os.path.normcase(str(target)).casefold()
+    if not key.startswith(base + os.sep):
+        return True
+    parts = key[len(base) + 1:].split(os.sep)[:-1]
+    if "90_sandbox" in parts or "99_trash" in parts:
+        return False
+    return (".ai_ops", "local") not in zip(parts, parts[1:], strict=False)
+
 
 def reject_expansion_syntax(value: str, label: str) -> None:
     """Reject shell-style expansion before path normalization can hide it."""
@@ -74,8 +95,12 @@ def reject_windows_path_tricks(value: str, label: str) -> None:
         raise ValueError(f"{label} contains a trailing dot or space")
 
 
-def deny(cause: str, owner: str = "workspace owner") -> int:
-    reason = f"cause={cause}; owner={owner}; next=review the path and apply the declared workspace exception"
+def deny(
+    cause: str,
+    owner: str = "workspace owner",
+    next_step: str = "review the path and apply the declared workspace exception",
+) -> int:
+    reason = f"cause={cause}; owner={owner}; next={next_step}"
     output = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -224,6 +249,11 @@ def main() -> int:
     normalized_target = str(target).replace("/", "\\").casefold()
     if "\\.git\\" in normalized_target or normalized_target.endswith("\\.git"):
         return deny("any repository .git path is self-protected")
+    if outside_report_areas(payload, root, target):
+        return deny(
+            "report-only agent may write only under 90_Sandbox, 99_Trash or .ai_ops/local",
+            next_step="write the report under 90_Sandbox",
+        )
     if contains(root, target_key) or any(contains(exception, target_key) for exception in exceptions):
         return 0
     return deny(f"target is outside workspace root: {target}")

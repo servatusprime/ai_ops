@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import glob
 import hashlib
@@ -32,7 +33,7 @@ ALLOWED_STATUS = {
     "pending_owner_gate",
 }
 # VS038 and VS039 were retired on 2026-09-08 (00_Admin/logs/log_workbook_run.md); their ids are not reused.
-IMPLEMENTED_RULE_IDS = {f"VS{number:03d}" for number in range(1, 38)} | {"VS040", "VS041"}
+IMPLEMENTED_RULE_IDS = {f"VS{number:03d}" for number in range(1, 38)} | {"VS040", "VS041", "VS042", "VS043"}
 SUPPORTED_CONFIG_VERSIONS = frozenset({"0.1.0", "0.1.1"})
 _MARKDOWNLINT_COMMAND = "markdownlint"
 _MARKDOWNLINT_FIXED_ARGS = ("--config", ".markdownlint.json")
@@ -923,6 +924,8 @@ def validate_config_envelope(config: Dict[str, Any], config_path: str, repo_root
             r"\d{1,4}", str((rule.get("params") or {}).get("default_file_budget", "15")).strip()
         ):
             errors.append("VS-CONFIG: VS041 default_file_budget must be a whole number")
+        if rule_id in ("VS042", "VS043") and _iso_date((rule.get("params") or {}).get("created_after")) is None:
+            errors.append(f"VS-CONFIG: {rule_id} created_after must be a YYYY-MM-DD date")
         if rule_id == "VS036":
             vs036 = rule.get("params") or {}
             exempt = vs036.get("containment_exempt") or []
@@ -1435,11 +1438,17 @@ def _check_active_gate_evidence(
     workbook_path: str,
     repo_root: Optional[str],
     evidence_ref: str,
-    gate_id: str,
+    gate_id: Optional[str],
     workbook_owner: str,
     errors: List[str],
     rule_id: str,
 ) -> None:
+    """Check a report bound to this workbook.
+
+    With a gate_id this is the active_gate blocking report. Without one it is the completion
+    review named by review_ref, which needs a passing verdict.
+    """
+    label, ref_name = ("active_gate", "evidence_ref") if gate_id is not None else ("completion", "review_ref")
     if not repo_root:
         errors.append(f"{rule_id}: {workbook_path}: active_gate requires the configured repo root")
         return
@@ -1449,23 +1458,23 @@ def _check_active_gate_evidence(
         or "\\" in evidence_ref
         or ":" in evidence_ref
     ):
-        errors.append(f"{rule_id}: {workbook_path}: evidence_ref must be repo-relative with forward slashes")
+        errors.append(f"{rule_id}: {workbook_path}: {ref_name} must be repo-relative with forward slashes")
         return
     parts = evidence_ref.split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        errors.append(f"{rule_id}: {workbook_path}: evidence_ref contains an unsafe path segment")
+        errors.append(f"{rule_id}: {workbook_path}: {ref_name} contains an unsafe path segment")
         return
     if not evidence_ref.startswith("90_Sandbox/ai_workbooks/") or not evidence_ref.lower().endswith(".md"):
-        errors.append(f"{rule_id}: {workbook_path}: evidence_ref must target a sandbox workbook Markdown report")
+        errors.append(f"{rule_id}: {workbook_path}: {ref_name} must target a sandbox workbook Markdown report")
         return
     try:
         evidence_candidate = os.path.join(repo_root, *parts)
-        evidence_path = _validate_repo_path(evidence_candidate, repo_root, label="active_gate evidence")
+        evidence_path = _validate_repo_path(evidence_candidate, repo_root, label=f"{label} evidence")
         if not os.path.isfile(evidence_path):
             raise ValueError("is missing or not a regular file")
         report_text = read_text(evidence_path)
     except (OSError, UnicodeError, ValueError) as exc:
-        errors.append(f"{rule_id}: {workbook_path}: invalid active_gate evidence_ref: {exc}")
+        errors.append(f"{rule_id}: {workbook_path}: invalid {label} {ref_name}: {exc}")
         return
     report_parts = _exact_front_matter_parts(report_text)
     if report_parts is None:
@@ -1477,7 +1486,10 @@ def _check_active_gate_evidence(
         return
     report_fields: Dict[str, Optional[str]] = {}
     parsed_report_fields = _flat_front_matter_fields(report_block)
-    for key in ("status", "reviewer", "provenance", "reviewed_gate_id", "workbook_ref"):
+    keys = ["status", "reviewer", "provenance", "workbook_ref"]
+    if gate_id is not None:
+        keys.append("reviewed_gate_id")
+    for key in keys:
         value, quoted, field_error = _unique_top_level_scalar(parsed_report_fields, key)
         if field_error:
             errors.append(f"{rule_id}: {workbook_path}: evidence report {field_error}")
@@ -1522,19 +1534,21 @@ def _check_active_gate_evidence(
         after_is_blank = index + 1 == len(verdict_lines) or not verdict_lines[index + 1].strip()
         if before_is_blank and after_is_blank:
             standalone_verdicts.append(match.group(1))
-    blocking_pause_verdicts = {"Needs revision", "Awaiting owner approval"}
+    if gate_id is not None:
+        kind, allowed = "blocking", ("Needs revision", "Awaiting owner approval")
+    else:
+        kind, allowed = "passing", ("Pass", "Acceptable with notes")
     if (
         len(verdicts) != 1
-        or verdicts[0] not in blocking_pause_verdicts
+        or verdicts[0] not in allowed
         or len(standalone_verdicts) != 1
-        or standalone_verdicts[0] not in blocking_pause_verdicts
         or verdicts[0] != standalone_verdicts[0]
     ):
         errors.append(
-            f"{rule_id}: {workbook_path}: evidence must contain one canonical blocking verdict: "
-            "Needs revision or Awaiting owner approval"
+            f"{rule_id}: {workbook_path}: evidence must contain one canonical {kind} verdict: "
+            + " or ".join(allowed)
         )
-    if report_fields["reviewed_gate_id"] != gate_id:
+    if gate_id is not None and report_fields["reviewed_gate_id"] != gate_id:
         errors.append(f"{rule_id}: {workbook_path}: evidence report must bind reviewed_gate_id to '{gate_id}'")
 
 
@@ -1671,6 +1685,247 @@ def check_status_vs_checklist(
                     f"{rule_id}: {path}: completion claim with {len(unexplained)} "
                     f"unexplained open checklist item(s): {sample}"
                 )
+
+_SCRIPT_SUFFIXES = (".py", ".ps1", ".sh", ".bat", ".cmd", ".js", ".mjs", ".ts")
+
+
+def _iso_date(value: Any) -> Optional[datetime.date]:
+    try:
+        return datetime.date.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+
+
+_CLAIM_KEYS = ("status", "execution_status", "completion_state")
+
+
+def _workbook_record(path: str) -> Tuple[Dict[str, Optional[str]], str, set]:
+    """Top-level front matter scalars (None when absent or ambiguous), body and declared keys."""
+    text = read_text(path).lstrip("\ufeff")
+    block = _front_matter_block(text) or ""
+    fields = [field for field in _flat_front_matter_fields(block) if field[1] == 0]
+    keys = ("id", "owner", "status", "created", "execution_status", "completion_state", "review_ref")
+    values = {key: _unique_top_level_scalar(fields, key)[0] for key in keys}
+    return values, split_front_matter(text)[1], {field[2] for field in fields}
+
+
+def _completion_subject(
+    path: str, created_after: Optional[str], require_claim: bool
+) -> Optional[Tuple[Dict[str, Optional[str]], str, List[str]]]:
+    """The workbook's record and unreadable claim keys when a completion rule applies, else None.
+
+    A missing or unreadable created date is in scope, so dropping the field does not skip a rule.
+    """
+    values, body, declared = _workbook_record(path)
+    unreadable = [key for key in _CLAIM_KEYS if key in declared and not values[key]]
+    claimed = (
+        values["status"] == "completed"
+        or values["execution_status"] == "completed"
+        or values["completion_state"] == "ready_for_receipt"
+    )
+    if require_claim and not claimed and not unreadable:
+        return None
+    created, cutoff = _iso_date(values["created"]), _iso_date(created_after)
+    if cutoff and created and created <= cutoff:
+        return None
+    return values, body, unreadable
+
+
+def _section_tables(body: str, heading: str) -> List[List[Dict[str, str]]]:
+    """Visible Markdown tables under one level-2 heading, as rows keyed by lower-case column."""
+    tables: List[List[Dict[str, str]]] = []
+    header: Optional[List[str]] = None
+    inside = False
+    for line in _markdown_lines_outside_fences(body, include_blank_lines=True):
+        if re.match(r"^#{1,2}\s", line):
+            inside = line.rstrip() == f"## {heading}"
+        if not inside or not line.startswith("|"):
+            header = None
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if header is None:
+            header = [cell.casefold() for cell in cells]
+            tables.append([])
+        elif not all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            tables[-1].append({name: cells[i] if i < len(cells) else "" for i, name in enumerate(header)})
+    return tables
+
+
+def _is_stated(value: str) -> bool:
+    """False for an empty cell or a placeholder left from the template."""
+    text = value.strip().strip("`*_ ").casefold()
+    return text not in {"", "-", "--", "tbd", "todo", "pending", "none", "n/a", "na", "unknown"} and not (
+        text.startswith("<") and text.endswith(">")
+    )
+
+
+def _bundle_files(folder: str) -> List[str]:
+    """Bundle-relative paths of every file under a folder, without caches or reparse points."""
+    found: List[str] = []
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [
+            name for name in dirs
+            if name != "__pycache__" and not _is_reparse_point(os.path.join(root, name))
+        ]
+        found.extend(os.path.relpath(os.path.join(root, name), folder).replace("\\", "/") for name in files)
+    return sorted(found)
+
+
+def _dispositions(body: str) -> Dict[str, str]:
+    return {
+        row.get("item", "").strip("` "): row.get("disposition", "").strip("` ")
+        for table in _section_tables(body, "Draft and Script Dispositions")
+        for row in table
+    }
+
+
+def _unaccounted_items(folder: str, items: List[str], recorded: Dict[str, str]) -> List[str]:
+    problems: List[str] = []
+    for item in items:
+        disposition = recorded.get(item, "")
+        if not _is_stated(disposition):
+            problems.append(f"'{item}' has no disposition")
+        elif disposition.casefold().startswith("placed"):
+            match = re.fullmatch(r"placed:\s*`?[^\s`]+`?\s+`?sha256:([0-9a-fA-F]{64})`?", disposition)
+            if not match:
+                problems.append(f"'{item}' needs 'placed: <path> sha256:<hash>'")
+            elif match.group(1).lower() != _sha256_file(os.path.join(folder, item)).lower():
+                problems.append(f"'{item}' no longer matches its recorded sha256")
+    return problems
+
+
+def check_workbook_completeness(
+    files: List[str],
+    repo_root: str,
+    errors: List[str],
+    rule_id: str = "VS042",
+    created_after: Optional[str] = None,
+    require_claim: bool = True,
+) -> None:
+    """VS042: a completed workbook names a consumer per output and accounts for drafts and scripts.
+
+    Each row of the "## Outputs and Target Files" tables that have a Path or Consumer column
+    needs a Consumer. A workbook owns the files under <bundle>/drafts/<workbook id>/. Other drafts
+    and scripts in the bundle are checked once every workbook in the bundle (a wb_*.md with a
+    status, or an id and an execution queue) is completed. A workbook directly in ai_workbooks has
+    no bundle and owns only its drafts folder. Each item needs a row in
+    "## Draft and Script Dispositions":
+    "placed: <path> sha256:<draft hash>" or a reason. The target is never re-read.
+    Pass require_claim=False to check a workbook before it is marked completed.
+
+    Limits: a workbook archived before the validator runs is never checked, so run it after
+    status: completed is set and before the bundle is archived. A draft or script outside an owner
+    folder is never checked while any workbook in the bundle, a deferred one included, stays open.
+    Only files in the bundle are seen, and sandbox workbooks are git-ignored, so the check runs only
+    where validation runs locally.
+    """
+    for path in files:
+        path = os.path.abspath(path)
+        folder = os.path.dirname(path)
+        if "drafts" in os.path.relpath(path, repo_root).replace("\\", "/").split("/"):
+            continue  # a drafted workbook is a draft, not a workbook
+        subject = _completion_subject(path, created_after, require_claim)
+        if subject is None:
+            continue
+        values, body, unreadable = subject
+        prefix = f"{rule_id}: {path}:"
+        if unreadable:
+            errors.append(f"{prefix} unreadable or repeated front matter: {', '.join(unreadable)}")
+            continue
+
+        # Tables with a Path or Consumer column list outputs; other tables in the section are not checked.
+        tables = [
+            table for table in _section_tables(body, "Outputs and Target Files")
+            if table and {"path", "consumer"} & table[0].keys()
+        ]
+        if not tables:
+            errors.append(
+                f"{prefix} needs a table with a Path or Consumer column and rows under '## Outputs and Target Files'"
+            )
+        for row in (row for table in tables for row in table):
+            if not _is_stated(row.get("consumer", "")):
+                errors.append(f"{prefix} output '{next(iter(row.values()), '')}' names no consumer")
+
+        own = f"drafts/{values['id'] or Path(path).stem}/"
+        recorded = _dispositions(body)
+        errors.extend(
+            f"{prefix} '{item}' is recorded as placed but the draft is missing"
+            for item, disposition in recorded.items()
+            if disposition.casefold().startswith("placed") and not os.path.isfile(os.path.join(folder, item))
+        )
+        if os.path.basename(folder) == "ai_workbooks":
+            items = [own + name for name in _bundle_files(os.path.join(folder, own))]
+        else:
+            bundle = _bundle_files(folder)
+            siblings = [
+                os.path.join(folder, name) for name in bundle
+                if fnmatch.fnmatch(name.rsplit("/", 1)[-1], "wb_*.md") and "drafts" not in name.split("/")[:-1]
+            ]
+            # A workbook has a status, or an id and an execution queue; rows stay relative to its own folder.
+            records = []
+            for sibling in siblings:
+                other, other_body, declared = _workbook_record(sibling)
+                if "status" in declared or ("id" in declared and "## Ordered Execution Queue" in other_body):
+                    base = os.path.relpath(os.path.dirname(sibling), folder).replace("\\", "/")
+                    base = "" if base == "." else f"{base}/"
+                    records.append((base, other["id"] or Path(sibling).stem, other["status"], other_body))
+            items = [name for name in bundle if name.startswith(own)]
+            if all(status == "completed" for _, _, status, _ in records):
+                owned = tuple(f"{base}drafts/{workbook_id}/" for base, workbook_id, _, _ in records)
+                items += [
+                    name for name in bundle
+                    if not name.startswith(owned + (own,))
+                    and (name.startswith("drafts/") or name.lower().endswith(_SCRIPT_SUFFIXES))
+                ]
+                shared: Dict[str, str] = {}
+                for base, _, _, other_body in records:
+                    shared.update({base + item: value for item, value in _dispositions(other_body).items()})
+                recorded = {**shared, **recorded}
+        errors.extend(f"{prefix} {problem}" for problem in _unaccounted_items(folder, items, recorded))
+
+
+def check_workbook_review(
+    files: List[str],
+    repo_root: str,
+    errors: List[str],
+    rule_id: str = "VS043",
+    created_after: Optional[str] = None,
+    require_claim: bool = True,
+) -> None:
+    """VS043: a completed authority_level 3+ workbook names a passing independent review in review_ref.
+
+    An unreadable authority_level counts as 3. The report must have status completed, a named
+    reviewer other than the workbook owner, reviewer_authored provenance, this workbook's
+    repo-relative workbook_ref and one standalone "Verdict: Pass" or "Verdict: Acceptable with notes".
+    Only the verdict line is checked; the report's Status line is not compared with it.
+
+    Limits: a report can be forged, so a pass means "declared and bound to this workbook", not
+    "proven independent". A workbook archived before the validator runs is never checked, so run it
+    after status: completed is set and before the bundle is archived. Sandbox workbooks are
+    git-ignored, so the check runs only where validation runs locally.
+    """
+    for path in files:
+        path = os.path.abspath(path)
+        if "drafts" in os.path.relpath(path, repo_root).replace("\\", "/").split("/"):
+            continue
+        subject = _completion_subject(path, created_after, require_claim)
+        if subject is None:
+            continue
+        values, _, unreadable = subject
+        if unreadable:
+            errors.append(f"{rule_id}: {path}: unreadable or repeated front matter: {', '.join(unreadable)}")
+            continue
+        _, level = _declared_authority_level(read_text(path))
+        if level is not None and level < 3:
+            continue
+        review_ref, owner = values["review_ref"], values["owner"]
+        if not review_ref or review_ref.casefold() in {"null", "~"}:
+            errors.append(f"{rule_id}: {path}: completed Level 3+ workbook names no review_ref")
+        elif not owner:
+            errors.append(f"{rule_id}: {path}: needs an owner to tell the reviewer apart from")
+        else:
+            _check_active_gate_evidence(path, repo_root, review_ref, None, owner, errors, rule_id)
+
 
 def check_workflow_routing_contract(
     files: List[str],
@@ -3284,6 +3539,9 @@ def main() -> int:
             )
         elif rule_id == "VS035":
             check_status_vs_checklist(paths, errors, rule_id, repo_root)
+        elif rule_id in ("VS042", "VS043"):
+            check = check_workbook_completeness if rule_id == "VS042" else check_workbook_review
+            check(paths, repo_root, errors, rule_id, (rule.get("params") or {}).get("created_after"))
         elif rule_id == "VS036":
             check_run_family_graph_contract(rule.get("params", {}), repo_root, errors, warnings)
         elif rule_id == "VS037":

@@ -358,6 +358,288 @@ class WorkbookPresenceWiringTests(unittest.TestCase):
                 self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
 
 
+class CompletionEvidenceTests(unittest.TestCase):
+    """VS042 completeness and VS043 review on a two-workbook bundle."""
+
+    BUNDLE = "90_Sandbox/ai_workbooks/wb_a"
+    FIRST = f"{BUNDLE}/wb_first.md"
+    REVIEW = f"{BUNDLE}/review_first.md"
+    DRAFT = f"{BUNDLE}/drafts/wb_first/note.md"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    def workbook(
+        self,
+        name: str = "wb_first",
+        status: str = "completed",
+        consumer: str = "test run",
+        rows: str = "",
+        review_ref: str | None = None,
+        created: str = "2027-01-05",
+        level: int = 3,
+    ) -> None:
+        self.write(
+            f"{self.BUNDLE}/{name}.md",
+            f"---\nid: {name}\nowner: ai_ops\nstatus: {status}\ncreated: {created}\n"
+            f"authority_level: {level}\nreview_ref: {review_ref or self.REVIEW}\n---\n# W\n\n"
+            "## Outputs and Target Files\n\n| Path | Change | Consumer |\n| --- | --- | --- |\n"
+            f"| `a.py` | edit | {consumer} |\n\n"
+            f"## Draft and Script Dispositions\n\n| Item | Disposition |\n| --- | --- |\n{rows}",
+        )
+
+    def report(self, verdict: str = "Pass", reviewer: str = "Claude Opus", target: str | None = None) -> None:
+        self.write(
+            self.REVIEW,
+            f"---\nstatus: completed\nreviewer: {reviewer}\nprovenance: reviewer_authored\n"
+            f"workbook_ref: {target or self.FIRST}\npath_basis: repo_root\n---\n# R\n\nVerdict: {verdict}\n",
+        )
+
+    def placed_row(self) -> str:
+        self.write(self.DRAFT, "draft\n")
+        digest = mod._sha256_file(str(self.root / self.DRAFT))
+        return f"| `drafts/wb_first/note.md` | placed: docs/note.md sha256:{digest} |\n"
+
+    def completeness(self, name: str = FIRST, **kwargs: object) -> list[str]:
+        errors: list[str] = []
+        mod.check_workbook_completeness([str(self.root / name)], str(self.root), errors, **kwargs)
+        return errors
+
+    def review(self, **kwargs: object) -> list[str]:
+        errors: list[str] = []
+        mod.check_workbook_review([str(self.root / self.FIRST)], str(self.root), errors, **kwargs)
+        return errors
+
+    def assert_one(self, errors: list[str], fragment: str) -> None:
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(fragment, errors[0])
+
+    def test_complete_workbook_passes_both_rules(self) -> None:
+        self.workbook(rows=self.placed_row())
+        self.report()
+        self.assertEqual(self.completeness() + self.review(), [])
+
+    def test_acceptable_with_notes_passes(self) -> None:
+        self.workbook()
+        self.report(verdict="Acceptable with notes")
+        self.assertEqual(self.review(), [])
+
+    def test_report_filled_from_the_template_passes(self) -> None:
+        template = SCRIPT.parents[2] / "01_Resources/templates/workflows/peer_review_template.md"
+        text = template.read_text(encoding="utf-8").split("## Review Timing Patterns")[0]
+        for old, new in (
+            ("status: active", "status: completed"),
+            ("reviewer: <agent_name>", "reviewer: Claude Opus"),
+            ("workbook_ref: <path/to/workbook.md>", f"workbook_ref: {self.FIRST}"),
+            ("path_basis: workspace_root", "path_basis: repo_root"),
+            ("Verdict: <Pass | Acceptable with notes | Needs revision | Blocking issues>", "Verdict: Pass"),
+        ):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.workbook()
+        self.write(self.REVIEW, text)
+        self.assertEqual(self.review(), [])
+
+    def test_output_without_a_consumer_fails(self) -> None:
+        for consumer in ("", "<who or what uses it>"):
+            self.workbook(consumer=consumer)
+            self.assert_one(self.completeness(), "names no consumer")
+
+    def test_unaccounted_draft_fails(self) -> None:
+        self.workbook()
+        self.write(self.DRAFT, "draft\n")
+        self.assert_one(self.completeness(), "has no disposition")
+
+    def test_reason_accounts_for_a_draft(self) -> None:
+        self.write(self.DRAFT, "draft\n")
+        self.workbook(rows="| drafts/wb_first/note.md | superseded by the owner's text |\n")
+        self.assertEqual(self.completeness(), [])
+
+    def test_changed_draft_fails(self) -> None:
+        self.workbook(rows=self.placed_row())
+        self.write(self.DRAFT, "changed\n")
+        self.assert_one(self.completeness(), "no longer matches")
+
+    def test_later_target_edit_passes(self) -> None:
+        self.workbook(rows=self.placed_row())
+        self.write("docs/note.md", "edited after completion\n")
+        self.assertEqual(self.completeness(), [])
+
+    def test_open_siblings_draft_does_not_fail_a_completed_workbook(self) -> None:
+        self.workbook()
+        self.workbook("wb_second", status="active")
+        self.write(f"{self.BUNDLE}/drafts/wb_second/other.md", "x\n")
+        self.write(f"{self.BUNDLE}/helper.py", "x\n")
+        self.assertEqual(self.completeness(), [])
+
+    def test_loose_script_is_checked_once_every_workbook_is_completed(self) -> None:
+        self.workbook()
+        self.workbook("wb_second")
+        self.write(f"{self.BUNDLE}/helper.py", "x\n")
+        self.assert_one(self.completeness(), "'helper.py' has no disposition")
+        self.workbook("wb_second", rows="| helper.py | one-off probe, not reused |\n")
+        self.assertEqual(self.completeness(), [])
+
+    def test_missing_review_fails(self) -> None:
+        self.workbook(review_ref="null")
+        self.assert_one(self.review(), "names no review_ref")
+        self.workbook()
+        self.assert_one(self.review(), "evidence does not exist")
+
+    def test_blocking_review_fails(self) -> None:
+        self.workbook()
+        for verdict in ("Needs revision", "Blocking issues"):
+            self.report(verdict=verdict)
+            self.assert_one(self.review(), "passing verdict")
+
+    def test_report_for_another_workbook_fails(self) -> None:
+        self.workbook()
+        self.report(target=f"{self.BUNDLE}/wb_second.md")
+        self.assert_one(self.review(), "exact workbook")
+
+    def test_reviewer_equal_to_owner_fails(self) -> None:
+        self.workbook()
+        self.report(reviewer="AI_OPS")
+        self.assert_one(self.review(), "distinct from workbook owner")
+
+    def test_level_below_3_needs_no_review(self) -> None:
+        self.workbook(level=2, review_ref="null")
+        self.assertEqual(self.review(), [])
+
+    def test_scope_follows_status_and_rule_date(self) -> None:
+        for status, created in (("active", "2027-01-05"), ("completed", "2026-12-30")):
+            self.workbook(status=status, created=created, consumer="", review_ref="null")
+            self.assertEqual(
+                self.completeness(created_after="2026-12-30") + self.review(created_after="2026-12-30"), []
+            )
+        self.workbook(status="active", consumer="", review_ref="null")
+        self.assert_one(self.completeness(require_claim=False), "names no consumer")
+        self.assert_one(self.review(require_claim=False), "names no review_ref")
+
+    def edit(self, name: str, old: str, new: str) -> None:
+        text = (self.root / name).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        self.write(name, text.replace(old, new, 1))
+
+    def test_nested_status_line_does_not_skip_the_rules(self) -> None:
+        for extra in ("related:\n  status: done\n", "description: >-\n  status: of the thing\n"):
+            self.workbook(consumer="", review_ref="null")
+            self.edit(self.FIRST, "owner: ai_ops\n", "owner: ai_ops\n" + extra)
+            self.assert_one(self.completeness(), "names no consumer")
+            self.assert_one(self.review(), "names no review_ref")
+
+    def test_repeated_or_unreadable_claim_field_is_reported(self) -> None:
+        for bad in ("status: completed\nstatus: completed\n", "status: [completed]\n"):
+            self.workbook()
+            self.edit(self.FIRST, "status: completed\n", bad)
+            self.assert_one(self.completeness(), "unreadable or repeated")
+            self.assert_one(self.review(), "unreadable or repeated")
+
+    def test_other_completion_claims_are_enforced(self) -> None:
+        for claim in ("execution_status: completed", "completion_state: ready_for_receipt"):
+            self.workbook(status="active", consumer="", review_ref="null")
+            self.edit(self.FIRST, "status: active\n", f"status: active\n{claim}\n")
+            self.assert_one(self.completeness(), "names no consumer")
+            self.assert_one(self.review(), "names no review_ref")
+
+    def test_omitted_created_and_authority_level_stay_in_scope(self) -> None:
+        self.workbook(consumer="", review_ref="null")
+        self.edit(self.FIRST, "created: 2027-01-05\n", "")
+        self.edit(self.FIRST, "authority_level: 3\n", "")
+        self.assert_one(self.completeness(created_after="2026-12-30"), "names no consumer")
+        self.assert_one(self.review(created_after="2026-12-30"), "names no review_ref")
+
+    def test_report_status_and_provenance_are_required(self) -> None:
+        for old, new in (("status: completed", "status: active"), ("reviewer_authored", "relay")):
+            self.workbook()
+            self.report()
+            self.edit(self.REVIEW, old, new)
+            self.assert_one(self.review(), "status completed" if old.startswith("status") else "reviewer_authored")
+
+    def test_deleted_draft_with_a_placed_row_fails(self) -> None:
+        self.workbook(rows=self.placed_row())
+        (self.root / self.DRAFT).unlink()
+        self.assert_one(self.completeness(), "draft is missing")
+
+    def test_notes_file_named_like_a_workbook_does_not_hold_the_bundle_open(self) -> None:
+        self.workbook()
+        self.write(f"{self.BUNDLE}/wb_first_compacted_context.md", "# notes\n")
+        self.write(f"{self.BUNDLE}/helper.py", "x\n")
+        self.assert_one(self.completeness(), "'helper.py' has no disposition")
+
+    def test_sibling_missing_id_or_status_still_holds_the_bundle_open(self) -> None:
+        self.workbook()
+        self.write(f"{self.BUNDLE}/helper.py", "x\n")
+        for text in ("---\nstatus: active\n---\n", "---\nid: wb_b\n---\n## Ordered Execution Queue\n"):
+            self.write(f"{self.BUNDLE}/wb_b.md", text)
+            self.assertEqual(self.completeness(), [], text)
+
+    def test_consumer_table_without_a_path_column_is_checked(self) -> None:
+        self.workbook()
+        self.edit(self.FIRST, "## Draft and", "| File | Consumer |\n| --- | --- |\n| b.py | |\n\n## Draft and")
+        self.assert_one(self.completeness(), "output 'b.py' names no consumer")
+
+    def test_nested_workbook_dispositions_count_for_the_parent(self) -> None:
+        self.workbook()
+        self.write(f"{self.BUNDLE}/sub/run.py", "x\n")
+        self.write(f"{self.BUNDLE}/sub/drafts/wb_child/probe.py", "x\n")
+        self.write(
+            f"{self.BUNDLE}/sub/wb_child.md",
+            "---\nid: wb_child\nstatus: completed\n---\n## Draft and Script Dispositions\n\n"
+            "| Item | Disposition |\n| --- | --- |\n| run.py | one-off |\n",
+        )
+        self.assertEqual(self.completeness(), [])
+
+    def test_helper_table_in_outputs_is_not_read_as_outputs(self) -> None:
+        self.workbook()
+        helper_table = "### Notes\n\n| Term | Meaning |\n| --- | --- |\n| a | b |\n\n"
+        self.edit(self.FIRST, "## Draft and", helper_table + "## Draft and")
+        self.assertEqual(self.completeness(), [])
+        self.edit(self.FIRST, "| Path | Change | Consumer |", "| Item | Change | User |")
+        self.assert_one(self.completeness(), "Path or Consumer column")
+
+    def test_only_the_verdict_line_is_checked_and_the_template_says_so(self) -> None:
+        self.workbook()
+        self.report()
+        self.edit(self.REVIEW, "# R\n", "# R\n\nStatus: Blocking issues\n")
+        self.assertEqual(self.review(), [])
+        template = SCRIPT.parents[2] / "01_Resources/templates/workflows/peer_review_template.md"
+        self.assertIn("Only the `Verdict:` line is checked", template.read_text(encoding="utf-8"))
+
+    def test_live_config_and_engine_reject_a_bad_workbook(self) -> None:
+        live = mod.parse_config(str(SCRIPT.parents[1] / "configs/validator/validator_config.yaml"))
+        rules = {rule["id"]: rule for rule in live["rules"]}
+        for rule_id in ("VS042", "VS043"):
+            self.assertEqual(rules[rule_id]["params"]["created_after"], "2026-12-30")
+            bad = {"validator_id": "validator_v1", "version": "0.1.0", "rules": [{"id": rule_id, "enabled": True}]}
+            self.assertTrue(mod.validate_config_envelope(bad, "c.yaml", "C:/repo"))
+        config_rel = "00_Admin/configs/validator/validator_config.yaml"
+        self.write(
+            config_rel,
+            "version: 0.1.0\nvalidator_id: validator_v1\nrules:\n" + "".join(
+                f"  - id: {rule_id}\n    enabled: true\n    paths:\n      - 90_Sandbox/ai_workbooks/**/wb_*.md\n"
+                "    params:\n      created_after: 2026-12-30\n"
+                for rule_id in ("VS042", "VS043")
+            ),
+        )
+        self.workbook(consumer="", review_ref="null")
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo-root", ".", "--structure-root", str(self.root),
+             "--config", config_rel],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("VS042", run.stdout)
+        self.assertIn("VS043", run.stdout)
+
+
 class EngineSharingTests(unittest.TestCase):
     """The engine runs from ai_ops against a governed repo's own root and config."""
 

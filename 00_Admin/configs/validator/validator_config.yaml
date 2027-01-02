@@ -488,6 +488,24 @@ rules:
     params:
       severity: warning
       default_file_budget: 15
+  # VS042 completeness and VS043 review apply to workbooks created after created_after.
+  # Run the validator after status: completed is set and before the bundle is archived: a
+  # workbook archived first is never checked. A draft or script outside an owner folder
+  # (drafts/<workbook_id>/) is never checked while any workbook in its bundle stays open,
+  # a deferred one included. A review report can be forged: a pass means declared and
+  # bound to the workbook, not proven independent.
+  - id: VS042
+    enabled: true
+    paths:
+      - 90_Sandbox/ai_workbooks/**/wb_*.md
+    params:
+      created_after: 2026-12-30
+  - id: VS043
+    enabled: true
+    paths:
+      - 90_Sandbox/ai_workbooks/**/wb_*.md
+    params:
+      created_after: 2026-12-30
   - id: VS036
     enabled: true
     paths:
